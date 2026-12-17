@@ -546,7 +546,7 @@ class Sensor(Primitives.Plane):
                 
         meanDiameter = np.mean(diameter)
         meanDiameter = meanDiameter     / np.mean(self.pixelSize)
-        stepMax      = np.round(MEMSIZE / (MEM_SAFETY * meanDiameter**2))
+        stepMax      = int(np.round(MEMSIZE / (MEM_SAFETY * meanDiameter**2)))
         if stepMax == 0:
             stepMax = 1
         nparts       = np.size(coords,0)
@@ -928,6 +928,36 @@ class Lens(Primitives.Part, Core.PyvsimDatabasable):
 #        axis = Utils.normalize(np.cross(self.x,vectors))
 #        return Utils.rotateVector(vectors,(To-Ti),axis)
             
+def _segmentsCrossing(pathA, pathB, tol, maxCos):
+    """
+    Finds where two polylines (ray paths, (steps, 3)) cross, within tol,
+    only between segments converging at a small angle (cosine >= maxCos), so
+    an incoming segment of one ray and a reflected one of the other, which
+    may also meet near a mirror, are not taken for the focus.
+    Returns (point, direction of A, direction of B) at the first crossing
+    along A, or None.
+    """
+    for i in range(len(pathA) - 1):
+        a0, da = pathA[i], pathA[i+1] - pathA[i]
+        for k in range(len(pathB) - 1):
+            b0, db = pathB[k], pathB[k+1] - pathB[k]
+            # closest points of the two segments' lines
+            w  = a0 - b0
+            aa, bb, ab = np.dot(da, da), np.dot(db, db), np.dot(da, db)
+            den = aa*bb - ab**2
+            if aa == 0 or bb == 0 or den <= 1e-12*aa*bb:
+                continue  # empty or parallel segments
+            if ab / np.sqrt(aa*bb) < maxCos:
+                continue  # not a converging pair
+            sa = (ab*np.dot(db, w) - bb*np.dot(da, w)) / den
+            sb = (aa*np.dot(db, w) - ab*np.dot(da, w)) / den
+            if not (0 <= sa <= 1 and 0 <= sb <= 1):
+                continue
+            pa, pb = a0 + sa*da, b0 + sb*db
+            if np.linalg.norm(pa - pb) < tol:
+                return (pa + pb)/2, da, db
+    return None
+
 class Camera(Primitives.Assembly):
     """
     This class represents a camera composed of a body (used only for display),
@@ -975,6 +1005,8 @@ class Camera(Primitives.Assembly):
         #: Distance between camera flange and sensor (+ to front)
         self.sensorPosition             = -0.017526
         self._scheimpflugAngle          = 0
+        #: Scheimpflug tilt axis, in the camera's own (x, y, z) coordinates
+        self._scheimpflugAxis           = np.array([0., 1., 0.])
         # Mapping properties
         #: Number of rays to be cast in :math:`y` and :math:`z` directions for
         #: creation of the :math:`(x,y,z)-(u,v)` mapping
@@ -993,6 +1025,7 @@ class Camera(Primitives.Assembly):
         self.detmapping                 = None
         #: Derivative of the :math:`(x,y,z)-(u,v)` mapping
         self.dmapping                   = None
+        self.inverseDepthOfField        = None
         #: If there are optical elements between mapping region and camera,
         #: a "virtual aperture" area is calculated for light intensity 
         #: measurements
@@ -1008,6 +1041,7 @@ class Camera(Primitives.Assembly):
         self.mapping                    = None
         self.detmapping                 = None
         self.dmapping                   = None
+        self.inverseDepthOfField        = None
         self.virtualApertureArea        = None
         self.rawPupilSolidAngle         = None
         self.sensorSamplingCenters      = None
@@ -1049,12 +1083,28 @@ class Camera(Primitives.Assembly):
         axis : numpy.ndarray :math:`(3)`
             The axis of rotation
         """
-        self.lens.alignTo(self.x, 
-                          self.y, 
-                          None, 
-                          self.origin + self.x*self.sensorPosition)
-        self.rotate(-angle,     axis, self.origin + self.x*self.sensorPosition)
-        self.lens.rotate(angle, axis, self.origin + self.x*self.sensorPosition)
+        pivot = self.origin + self.x*self.sensorPosition
+        # Undo the previous tilt, so the angle is absolute, not added
+        if self._scheimpflugAngle != 0:
+            self.rotate(self._scheimpflugAngle, self._worldAxis(), pivot)
+        self.lens.alignTo(self.x, self.y, None, pivot)
+        axis = np.asarray(axis, dtype=float)
+        axis = axis / np.linalg.norm(axis)
+        self._scheimpflugAxis = np.array([np.dot(axis, self.x),
+                                          np.dot(axis, self.y),
+                                          np.dot(axis, self.z)])
+        self._scheimpflugAngle = angle
+        self.rotate(-angle,     axis, pivot)
+        self.lens.rotate(angle, axis, pivot)
+
+    @property
+    def scheimpflugAxis(self):
+        """The Scheimpflug tilt axis in world coordinates"""
+        return self._worldAxis()
+
+    def _worldAxis(self):
+        return (self._scheimpflugAxis[0]*self.x + self._scheimpflugAxis[1]*self.y +
+                self._scheimpflugAxis[2]*self.z)
         
     def _positionComponents(self):
         """
@@ -1157,7 +1207,7 @@ class Camera(Primitives.Assembly):
         # Calculate indexes
 #        print indexes
         j       = np.mod(indexes,(self.mappingResolution[1]-1))
-        i       = ((indexes - j) / (self.mappingResolution[0]-1))
+        i       = ((indexes - j) / (self.mappingResolution[1]-1))
         i       = i.astype('int')
         # Calculate DLT
         uvw  = np.einsum('ijk,ik->ij',self.mapping[i,j], 
@@ -1187,9 +1237,25 @@ class Camera(Primitives.Assembly):
         pprime      = w + self.lens.E_scalar - self.lens.H_fore_scalar
         p           = (self.lens.F * pprime) / (pprime - self.lens.F)
 
-        imdim       = 0*self.lens.Xdim * (p - HpS) / (p - HpX)
-        # Diffraction-limited part 
-        imdim      += 2.44*self.referenceWavelength*self.lens.aperture
+        # Defocus, calibrated by the traced depth of field (so refraction
+        # between the lens and the point is accounted for): the blur is
+        # linear in 1/w and equals the circle of confusion at the fore and
+        # aft faces of the in-focus volume of the point's mapping cell
+        # bilinear in the cell, corners ordered as in _calculateMappings
+        gridU, gridV = self._mappingGrid
+        param       = self.sensor.sensorToParametric(uv)
+        s           = (param[:,0] - gridU[j]) / (gridU[j+1] - gridU[j])
+        t           = (param[:,1] - gridV[i]) / (gridV[i+1] - gridV[i])
+        weights     = np.column_stack([(1-s)*(1-t), (1-s)*t, s*t, s*(1-t)])
+        fore        = np.sum(self.inverseDepthOfField[i,j,0] * weights, 1)
+        aft         = np.sum(self.inverseDepthOfField[i,j,1] * weights, 1)
+        defocus     = (self.circleOfConfusionDiameter *
+                       np.abs(2/w - fore - aft) / np.abs(fore - aft))
+        # Diffraction limit, d = 2.44 f# (M + 1) lambda, M = p / p'
+        diffraction = (2.44*self.referenceWavelength*self.lens.aperture*
+                       (1 + p / pprime))
+        # Combined as for Gaussian images (Raffel et al.)
+        imdim       = np.sqrt(defocus**2 + diffraction**2)
         # Calculates the solid angle "seen" by the points
         if skipPupilAngle:
             pupilSolidAngle = None
@@ -1328,6 +1394,12 @@ class Camera(Primitives.Assembly):
         self.dmapping   = np.empty((np.size(UV,0)-1,
                                    np.size(UV,1)-1,
                                    6, 3)) #each derivative matrix is 6x3
+        # 1/w at the 4 corners of the fore and aft faces of the traced depth
+        # of field, where the blur equals the circle of confusion (used for
+        # defocus; corners, so a tilted focal plane is kept within a cell)
+        self.inverseDepthOfField = np.empty((np.size(UV,0)-1,
+                                             np.size(UV,1)-1, 2, 4))
+        self._mappingGrid = (U[0], V[:,0])
 
         cond = 0
         for i in range(np.size(self.sensorSamplingCenters,0)):
@@ -1364,6 +1436,9 @@ class Camera(Primitives.Assembly):
                     warnings.warn("Could not find a valid mapping", Warning)
                     return
                 cond = cond + temp1
+                w = np.einsum('jk,ik->ij', self.mapping[i,j],
+                              np.hstack([xyzlist, np.ones((8,1))]))[:,2]
+                self.inverseDepthOfField[i,j] = [1/w[:4], 1/w[4:]]
         cond = cond / (np.size(self.sensorSamplingCenters)/3)
         return cond
     
@@ -1629,29 +1704,31 @@ class Camera(Primitives.Assembly):
         rays.trace()
         self.remove(n-1)
         
-        """ Now run the bundle trying to find the intersection """
-        steps        =  np.size(rays.rayPaths, 0)
+        """ Now find where each pair of marginal rays crosses. Paths are
+        split at every surface they meet (refracting or not), and the two
+        rays of a pair may meet different surfaces, so every segment of one
+        is compared with every segment of the other """
+        paths        =  rays.rayPaths
         pts          =  np.empty((len(angles),3))
         pupil_angle  =  np.empty(len(angles))
-
-        for step in range(1,steps):
-            p2   = rays.rayPaths[step]
-            p1   = rays.rayPaths[step-1]
-            v    = p2 - p1
-            
-            for n in range(len(angles)):
-                point = Utils.linesIntersection(v [[2*n,2*n+1]], 
-                                                p1[[2*n,2*n+1]]) 
-
-                if (Utils.pointSegmentDistance(p1, p2, point) < tol).all():
-                    pts[n] = point
-                    planar_angle   = np.arccos(np.dot(v[2*n],v[2*n+1])/
-                                               (np.linalg.norm(v[2*n])*
-                                                np.linalg.norm(v[2*n+1])))
-                    pupil_angle[n] = (np.pi/4)*(planar_angle)**2
-#                    print "Angle %3.4f, angle %3.4f, solid angle %1.4e" % (angles[n], 
-#                                                                           planar_angle*180/np.pi, 
-#                                                                           pupil_angle[n])
+        for n in range(len(angles)):
+            # refraction may change the angle between the rays, but not by
+            # more than a factor of 2 in any practical setup
+            startCos = np.dot(vectors[2*n], vectors[2*n+1])
+            maxCos   = np.cos(2*np.arccos(np.clip(startCos, -1, 1)))
+            found = _segmentsCrossing(paths[:,2*n], paths[:,2*n+1], tol, maxCos)
+            if found is None:
+                warnings.warn("Marginal rays do not cross, using the focus "
+                              "point of a camera without obstructions", Warning)
+                pts[n] = theoreticalPoint
+                va = theoreticalPoint - pupilPoints[2*n]
+                vb = theoreticalPoint - pupilPoints[2*n+1]
+            else:
+                pts[n], va, vb = found
+            planar_angle   = np.arccos(np.clip(np.dot(va, vb) /
+                                               (np.linalg.norm(va) *
+                                                np.linalg.norm(vb)), -1, 1))
+            pupil_angle[n] = (np.pi/4)*(planar_angle)**2
         rays = None
         return (pts, pupil_angle)
     
@@ -1749,7 +1826,16 @@ class Seeding(Primitives.Assembly):
         self                       += self.cloud
         
         self.density                = 1e11
-        
+        #: Seed of the random number generator, so seeding is reproducible
+        self.randomSeed             = 0
+        #: Particle diameter mean and standard deviation (m); with a mean
+        #: of 0, the size distribution of an oil droplet seeder (~1 um)
+        self.diameterMean           = 0
+        self.diameterStd            = 0
+        #: Refractive index of the particles and of the medium around them
+        #: (Mie scattering depends on their ratio)
+        self.particleIndex          = 1.45386
+        self.mediumIndex            = 1.0
         self._particles             = None
         self._diameters             = None
         self.volume.color           = [0.9,0.9,0.9]
@@ -1770,7 +1856,7 @@ class Seeding(Primitives.Assembly):
         refractiveIndex : same dimension as wavelength
             The index of refraction
         """       
-        return 1.45386 #self.material.refractiveIndex(wavelength)
+        return self.particleIndex
         
     @property
     def bounds(self):
@@ -1812,12 +1898,15 @@ class Seeding(Primitives.Assembly):
         v3 = self.volume.points[4] - self.volume.points[0] 
         volume = np.linalg.norm(np.dot(v1,np.cross(v2,v3)))
         npts   = int(volume * self.density)
-        pts    = np.random.rand(npts,3)
+        rng    = np.random.default_rng(self.randomSeed)
+        pts    = rng.random((npts,3))
         pts    = o + (np.einsum("i,j->ij",pts[:,0],v1) +   
                       np.einsum("i,j->ij",pts[:,1],v2) +
                       np.einsum("i,j->ij",pts[:,2],v3))
-        diams  = np.random.rand(npts)
-        diams  = self._sizeDistribution(diams)
+        if self.diameterMean > 0:
+            diams = np.abs(rng.normal(self.diameterMean, self.diameterStd, npts))
+        else:
+            diams = self._sizeDistribution(rng.random(npts))
         self.cloud.points    = pts
         self._diameters      = diams
         
@@ -1861,10 +1950,13 @@ class Seeding(Primitives.Assembly):
             angles = np.array([np.min(scatterangle), 
                                np.max(scatterangle)+1e-6])
         
-        (s1,s2) = MieUtils.mieScatteringCrossSections(self.refractiveIndex(wavelength), 
-                                                      diams, 
-                                                      wavelength, 
-                                                      angles)
+        # In a medium, Mie theory uses the relative index and the wavelength
+        # in the medium
+        (s1,s2) = MieUtils.mieScatteringCrossSections(
+                        self.refractiveIndex(wavelength) / self.mediumIndex,
+                        diams,
+                        wavelength / self.mediumIndex,
+                        angles)
         scs = (s1 * (np.cos(polarization)**2) + 
                s2 * (1 - np.cos(polarization)**2))
 
@@ -2345,6 +2437,29 @@ class Laser(Primitives.Assembly):
             
     
 if __name__=='__main__':
+    # Focus through a boundary that bends nothing (n = 1): marginal rays
+    # are split there, the focus must be the same as in plain air
+    def sharpest(neutralWall):
+        env = Primitives.Assembly()
+        cam = Camera()
+        env += cam
+        cam.lens.focusingDistance = 1.
+        cam.lens.aperture = 8
+        if neutralWall:
+            wall = Primitives.Volume()
+            wall.dimension = np.array([0.01, 0.3, 0.3])
+            wall.surfaceProperty = wall.TRANSPARENT
+            wall.translate(np.array([0.3, 0, 0]))
+            env += wall
+        cam.initialize()
+        xs = np.linspace(0.9, 1.1, 401)
+        d = cam.mapPoints(np.column_stack([xs, 0*xs, 0*xs]))[4]
+        return xs[np.argmin(d)], np.min(d)
+    plain, through = sharpest(False), sharpest(True)
+    assert abs(plain[0] - through[0]) < 1e-3, (plain, through)
+    assert abs(plain[1] - through[1]) < 1e-7, (plain, through)
+    print("Focus through a neutral boundary: ok")
+
     from . import System
     import copy
     from . import Library

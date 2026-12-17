@@ -868,7 +868,7 @@ class Points(Component):
         Component.__init__(self)
         self.name                       = 'Line '+str(self.id)
         #: A :math:`(N,3)` numpy.ndarray representing the points position
-        self.points                     = np.array([])
+        self.points                     = np.empty((0, GLOBAL_NDIM))
         #: None as default, as points are not connected
         self.connectivity               = None
         #: The color of the points on display
@@ -930,7 +930,7 @@ class Line(Component):
         Component.__init__(self)
         self.name                       = 'Line '+str(self.id)
         #: A :math:`(N,3)` numpy.ndarray representing the points position
-        self.points                     = np.array([])
+        self.points                     = np.empty((0, GLOBAL_NDIM))
         #: The color of the line as an RGB vector or an :math:`(N,3)` vector
         #: for color varying lines
         self.color                      = None
@@ -1010,7 +1010,7 @@ class Part(Component):
         Component.__init__(self)
         self.name                       = 'Part ' + str(self.id)
         #: A :math:`(N,3)` array containing the coordinates of the part points
-        self.points                     = np.array([])
+        self.points                     = np.empty((0, GLOBAL_NDIM))
         #: The connections between points defining triangles. Given as an
         #: :math:`(N,3)` array of indexes of points. The order of definition
         #: affects the direction of the triangle normal
