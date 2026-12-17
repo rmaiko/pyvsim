@@ -41,7 +41,8 @@ from . import Library, Primitives, Toolbox
 FORMAT_VERSION = 1
 
 #: Display unit -> factor from SI
-UNITS = {"": 1, "mm": 1e3, "mrad": 1e3, "nm": 1e9, "J": 1, "1/mm³": 1e-9}
+UNITS = {"": 1, "mm": 1e3, "mrad": 1e3, "nm": 1e9, "J": 1, "1/mm³": 1e-9,
+         "deg": 180 / np.pi, "px": 1, "µm": 1e6}
 
 #: Component types a scene file may hold, by the name written in the file
 TYPES = {cls.__name__: cls for cls in [
@@ -191,6 +192,56 @@ PARAMETERS += [
     ]),
 ]
 
+def _scheimpflugAxisAngle(camera):
+    """Direction of the tilt axis in the camera's y-z plane, from y towards z"""
+    local = camera._scheimpflugAxis
+    return float(np.arctan2(local[2], local[1]))
+
+
+def _setScheimpflug(camera, angle=None, axisAngle=None):
+    angle = camera.scheimpflugAngle if angle is None else angle
+    axisAngle = _scheimpflugAxisAngle(camera) if axisAngle is None else axisAngle
+    camera.setScheimpflugAngle(0, camera.y)  # untilted, so y and z are the body's
+    camera.setScheimpflugAngle(angle, np.cos(axisAngle) * camera.y +
+                                      np.sin(axisAngle) * camera.z)
+
+
+def _setSensor(index=None, pixelSize=None):
+    """Sets the sensor resolution (rows, columns) or its (square) pixel
+    size, keeping the sensor's physical size equal to resolution x pixel"""
+    def apply(camera, value):
+        sensor = camera.sensor
+        if index is not None:
+            if value < 1 or value != int(value):
+                raise ValueError("Resolution must be a positive whole number")
+            sensor.resolution = np.array(sensor.resolution)
+            sensor.resolution[index] = int(value)
+        else:
+            if value <= 0:
+                raise ValueError("Pixel size must be positive")
+            sensor.pixelSize = np.array([value, value])
+        sensor.dimension = np.array([0, sensor.resolution[0] * sensor.pixelSize[0],
+                                     sensor.resolution[1] * sensor.pixelSize[1]])
+    return apply
+
+
+PARAMETERS += [
+    (Toolbox.Camera, [
+        Param("rows", "Sensor rows", "px", lambda c: c.sensor.resolution[0],
+              _setSensor(index=0), 1),
+        Param("columns", "Sensor columns", "px", lambda c: c.sensor.resolution[1],
+              _setSensor(index=1), 1),
+        Param("pixel", "Pixel size", "µm", lambda c: c.sensor.pixelSize[0],
+              _setSensor(pixelSize=True), 0.1),
+        Param("scheimpflugAxis", "Scheimpflug axis direction (from y to z)", "deg",
+              _scheimpflugAxisAngle,
+              lambda c, v: _setScheimpflug(c, axisAngle=v), 5),
+        Param("scheimpflug", "Scheimpflug angle", "deg",
+              lambda c: c.scheimpflugAngle,
+              lambda c, v: _setScheimpflug(c, angle=v), 0.5),
+    ]),
+]
+
 #: Seeding regions (not calibration plates) are sized and re-seeded
 SEEDING = [
     Param("depth", "Region depth (x)", "mm",
@@ -201,6 +252,16 @@ SEEDING = [
           lambda s: s.volume.dimension[2], _setSeedingSize(2), 1),
     Param("density", "Particle density", "1/mm³", lambda s: s.density,
           _setAttribute("density"), 1),
+    Param("diameterMean", "Particle diameter (0: oil droplets, ~1 µm)", "µm",
+          lambda s: s.diameterMean, _setAttribute("diameterMean"), 0.1),
+    Param("diameterStd", "Particle diameter std. deviation", "µm",
+          lambda s: s.diameterStd, _setAttribute("diameterStd"), 0.1),
+    Param("particleIndex", "Particle refractive index", "",
+          lambda s: s.particleIndex, _setAttribute("particleIndex"), 0.01),
+    Param("mediumIndex", "Medium refractive index", "",
+          lambda s: s.mediumIndex, _setAttribute("mediumIndex"), 0.01),
+    Param("randomSeed", "Random seed", "", lambda s: s.randomSeed,
+          lambda s, v: setattr(s, "randomSeed", int(v)), 1),
 ]
 
 
@@ -321,9 +382,10 @@ def aimAt(obj, target):
 # Saving
 
 def _toList(vector):
-    # 12 significant digits: far below any physical tolerance, and it hides
-    # rounding noise, so saving a loaded scene gives the same file
-    return [float("%.12g" % v) for v in vector]
+    # Positions (m) and unit axes to 1e-10: far below any physical tolerance
+    # (0.1 nm), and it hides rounding noise, so saving a loaded scene gives
+    # the same file
+    return [round(float(v), 10) + 0.0 for v in vector]  # + 0.0: no "-0.0"
 
 
 def toDict(obj):
@@ -597,4 +659,39 @@ if __name__ == "__main__":
     aimAt(camera, center(plate))
     assert np.dot(camera.x, direction) > 0.99999
     assert abs(np.dot(camera.x, camera.y)) < 1e-10
+    # Scheimpflug tilt survives a round trip, and setting it is absolute
+    tilted = Toolbox.Camera()
+    tilted.name = "Tilted"
+    tilted.rotate(0.3, np.array([0, 0, 1.]))
+    _setScheimpflug(tilted, np.radians(4), np.radians(90))
+    _setScheimpflug(tilted, np.radians(5), np.radians(-130))  # mixed axis
+    _setSensor(index=1)(tilted, 800)
+    _setSensor(pixelSize=True)(tilted, 5.5e-6)
+    body = tilted.x.copy()
+    lensAxis = tilted.lens.x.copy()
+    assert abs(np.degrees(np.arccos(np.dot(body, lensAxis))) - 5) < 1e-6
+    holder = Primitives.Assembly()
+    holder.append(tilted)
+    again = loads(dumps(holder)).items[0]
+    assert np.isclose(again.scheimpflugAngle, np.radians(5))
+    assert np.allclose(again.scheimpflugAxis, tilted.scheimpflugAxis)
+    assert list(again.sensor.resolution) == [1200, 800]
+    assert np.allclose(again.sensor.dimension, [0, 1200 * 5.5e-6, 800 * 5.5e-6])
+    assert np.allclose(again.x, body) and np.allclose(again.lens.x, lensAxis)
+    assert np.allclose(again.origin, tilted.origin)
+    assert dumps(loads(dumps(holder))) == dumps(holder)
+    # Seeding is reproducible: same file, same particles
+    cloud = Toolbox.Seeding()
+    cloud.name = "Water seeding"
+    cloud.volume.dimension = np.array([0.002, 0.01, 0.01])
+    cloud.density = 1e11
+    cloud.diameterMean, cloud.diameterStd = 10e-6, 1e-6
+    cloud.particleIndex, cloud.mediumIndex, cloud.randomSeed = 1.52, 1.333, 7
+    refresh(cloud)
+    box = Primitives.Assembly()
+    box.append(cloud)
+    reloaded = loads(dumps(box)).items[0]
+    assert np.allclose(reloaded.points, cloud.points)
+    assert np.allclose(reloaded.diameters, cloud.diameters)
+    assert reloaded.mediumIndex == 1.333 and reloaded.randomSeed == 7
     print("Scene module is running ok")
