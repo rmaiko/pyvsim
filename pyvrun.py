@@ -182,7 +182,7 @@ if __name__ == "__main__":
                         required= True)
     parser.add_argument("--plot",
                         choices = [0,1],
-                        type    = type(True),
+                        type    = int,
                         help    = "Toggle plotting of the scenario")
     arguments = parser.parse_args(args)
 

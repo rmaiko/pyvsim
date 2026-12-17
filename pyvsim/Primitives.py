@@ -477,11 +477,11 @@ class Assembly(Component):
     # identity hash Python 2 gave
     __hash__ = object.__hash__
     
-    def __neq__(self, other):
+    def __ne__(self, other):
         """
         This overloading is given to maintain coherence with __eq__
         """
-        return 1 - (self == other) 
+        return np.logical_not(self == other)
         
     def __getitem__(self, k):
         """
