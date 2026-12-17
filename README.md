@@ -83,6 +83,43 @@ Run `python examples/showcase.py` from the repository root to rebuild
 requires VTK and the scene editor dependencies listed below. Open the saved
 scene with `python -m pyvsim.gui examples/showcase.json`.
 
+## Mode observability
+
+`pyvsim.Modes` compares vibration modes using initialized cameras' traced
+image-motion Jacobians, with sensor bounds, one-sided mesh normals and scene
+occlusion. Load a structure with `Utils.readSTL`, then
+`Modes.readModes("modes.npz", part)`; the NPZ contains `modes` shaped
+`(n_modes, n_vertices, 3)` in exactly the Part's vertex order, with optional
+`names` and `frequencies` (Hz).
+
+Initialize cameras in their scene **before adding the opaque structure**,
+then include that structure in the occlusion environment. Call
+`Modes.observability(cameras, part, modes, scene)`, `Modes.report(result)`
+and `Modes.plotMotion(result, part, directory=".")`. The result includes
+visible pixel motion per metre of modal amplitude, blur diameters in both
+pixel axes, per-camera rankings, and camera-set ranks, singular values,
+condition numbers and recoverable-motion fractions. Rank uses a relative
+singular-value tolerance of `1e-8`; rank-deficient condition numbers are infinite.
+
+Comparisons are relative; peak/RMS values require shared mode normalization.
+Optional `noiseFloor` (pixels) and `amplitude` (metres) must be supplied together;
+the noise floor depends on surface texture and the displacement estimator.
+Occlusion uses straight segments to the entrance pupil, even when the camera
+mapping includes refraction. Mesh triangle winding determines the visible side.
+
+`python examples/modes.py` analyses an approximate cantilever plate seen by
+two cameras: it prints the ranking table and saves colour maps of the image
+motion in the current directory.
+
+## Tests
+
+```bash
+python -m unittest discover tests
+```
+
+The tests check results against independent calculations (analytic optics,
+finite differences, symmetries).
+
 ## Scene editor (prototype)
 
 ```bash
