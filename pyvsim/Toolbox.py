@@ -82,17 +82,15 @@ class Sensor(Primitives.Plane):
     def __init__(self):
         Primitives.Plane.__init__(self)
         self.name                   = 'Sensor '+ str(self.id)
-        #                                        x      y        z
-        #: Determines the dimension of the sensor in the axes :math:`x,y,z`,
-        #: (:math:`x=0`)
-        self.dimension              = np.array([0,  0.0090,  0.0122])
-        #                                      # ROW         # COLUMN
-        #                                      #0.0089         0.0118
         #: Determines the number of pixels in the :math:`y,z` directions, 
         #: respectively.
         self.resolution             = np.array([1200,         1600])
         #: The size of each pixel (in meters) in the :math:`y,z` directions
         self.pixelSize              = np.array([7.40,         7.40])*1e-6
+        #: Determines the dimension of the sensor in the axes :math:`x,y,z`,
+        #: (:math:`x=0`): resolution x pixel size (was 9.0 x 12.2 mm, which
+        #: made a pixel 1-3% larger on the sensor than pixelSize)
+        self.dimension              = np.r_[0, self.resolution * self.pixelSize]
         #: Determines the ratio between light sensitive and "dark" areas for
         #: pixels in the :math:`y,z` directions, respectively
         self.fillRatio              = np.array([0.75,         0.75])
