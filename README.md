@@ -1,0 +1,98 @@
+# PyVSim
+
+A virtual PIV (Particle Image Velocimetry) simulator in Python. Build an
+experimental setup (cameras, lenses, lasers, seeding, mirrors, glass parts),
+ray-trace through it, and preview what the cameras would see before you go to
+the lab.
+
+## Requirements
+
+- **Python 2.7**: the code uses `print` statements and implicit relative imports.
+- numpy, scipy, matplotlib
+- GDAL Python bindings (`import gdal`, required by `pyvsim.Toolbox`)
+- VTK Python bindings, optional: used for 3D plotting; use `mode="mpl"` without it
+
+## Quick start
+
+```bash
+cd examples
+python demo.py            # a prism dispersing a ray bundle
+python demo2.py
+python demo_airplane.py
+```
+
+The examples run from `examples/` and add `../` to `sys.path`; there is no
+install step.
+
+Minimal script:
+
+```python
+import numpy as np
+import pyvsim.Primitives, pyvsim.Library, pyvsim.System, pyvsim.Utils
+
+scene  = pyvsim.Primitives.Assembly()   # every component lives in one root assembly
+prism  = pyvsim.Primitives.Volume()
+bundle = pyvsim.Primitives.RayBundle()
+scene.append(prism)
+scene.append(bundle)
+
+prism.surfaceProperty = prism.TRANSPARENT
+prism.material = pyvsim.Library.Glass()  # BK7, Sellmeier dispersion
+
+bundle.translate(np.array([0.3, 1.2, 0.5]) - bundle.origin)
+direction = pyvsim.Utils.normalize(np.array([-0.05, -0.2, 0]))
+bundle.append(np.tile(direction, (50, 1)), None, np.linspace(360e-9, 800e-9, 50))
+bundle.trace()
+
+pyvsim.System.plot(scene, mode="mpl")   # or mode="vtk"
+```
+
+## Package layout
+
+| Module | Contents |
+|---|---|
+| `pyvsim.Core` | `PyvsimObject`, `PyvsimDatabasable`: base classes for every object |
+| `pyvsim.Primitives` | Geometry and the ray tracer: `Assembly`, `Part`, `Plane`, `Volume`, `Points`, `Line`, `RayBundle` |
+| `pyvsim.Toolbox` | PIV equipment: `Camera`, `Lens`, `Sensor`, `Laser`, `Seeding`, `CalibrationPlate`, `Mirror`, `Dump` |
+| `pyvsim.Library` | Materials: `IdealMaterial`, `Glass`, `Plastic` |
+| `pyvsim.System` | `plot`, `save`, `load` (pickle or JSON) and the visitors behind them |
+| `pyvsim.Utils` | Math helpers: vectors, rotations, interpolation, `Tictoc` timer |
+| `pyvsim.MieUtils`, `pyvsim.mie_phase_functions` | Mie scattering for seeding particles |
+| `pyvsim.DBFacade` | Stores and fetches materials and lenses in CouchDB (configured in `config.dat`) |
+| `couchdb/` | Vendored copy of the `couchdb-python` client |
+
+Scenes are trees: an `Assembly` holds parts and sub-assemblies, and
+`System` walks the tree with visitors (`acceptVisitor`) to plot, save, or run
+commands.
+
+For a full laser + camera + particles walkthrough that renders a synthetic
+PIV image, see [Building a PIV setup](doc/piv_setup.md).
+
+## Saving and loading
+
+```python
+pyvsim.System.save(scene, "scene.dat")               # pickle (fast)
+pyvsim.System.save(scene, "scene.json", mode="json") # human-readable (slow)
+scene = pyvsim.System.load("scene.dat")
+```
+
+## Command line
+
+`pyvrun.py` builds and runs scenarios from JSON files:
+
+```bash
+python pyvrun.py --geometry   --filename scenario.json      # build a scenario file
+python pyvrun.py --simulation --filename instructions.json --plot 1
+```
+
+An instructions file names a saved `scenario` and a list of
+`[object_name, commands]` pairs to apply to named objects.
+
+## API documentation
+
+Docstrings are reStructuredText/Sphinx. `GenRest.py` generates the `.rst` stubs
+for each module before a Sphinx build.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE). Copyright 2013 Ricardo Entz.
