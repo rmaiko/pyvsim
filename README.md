@@ -76,6 +76,7 @@ PIV image, see [Building a PIV setup](doc/piv_setup.md).
 pip install trame trame-vtk trame-vuetify
 python -m pyvsim.gui            # opens in your web browser
 python -m pyvsim.gui --server   # serve only, open the printed URL
+python -m pyvsim.gui scene.json # open a saved scene
 ```
 
 It needs only pip packages and a browser: no admin rights, no GPU (images are
@@ -83,10 +84,14 @@ rendered by Python and streamed to the page), and it listens on localhost
 only. For a native window instead, `pip install "pywebview[qt]"` and add
 `--app`.
 
-Select a component on the left, edit its position and parameters (or rotate
-it), and the laser sheet and camera field of view are re-traced as you type.
-"Laser safety" adds the reflection trace; "Render camera image" records what
-the camera sees. It currently opens the scene from the `Toolbox` self-test.
+Browse groups and camera lenses in the scene tree; rename components, edit
+parameters in display units (including positions in mm), or rotate them.
+Edits re-trace the whole scene after a short typing pause. Add equipment,
+volumes, groups or uploaded STL models, and delete selected components.
+New starts an empty scene; Open and Save exchange JSON scene files.
+"Laser safety" adds reflection traces; "Render camera image" previews the
+camera's sensor image. Without a file, the editor starts with the `Toolbox`
+self-test scene.
 
 ## Materials and lens library
 

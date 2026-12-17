@@ -34,19 +34,33 @@ It listens on localhost only, unless --host says otherwise.
 import asyncio
 import base64
 import io
+import os
+import tempfile
 
 import numpy as np
 import vtk
 from PIL import Image
 from trame.app import TrameApp, asynchronous
+from trame.app.file_upload import ClientFile
+from trame.app import get_server
 from trame.ui.vuetify3 import SinglePageWithDrawerLayout
 from trame.widgets import vtk as vtk_widgets
 from trame.widgets import vuetify3 as v3
 
-from . import Library, Primitives, System, Toolbox
+from . import Library, Primitives, Scene, System, Toolbox, Utils
 
 #: Seconds without further typing before an edit is applied
 EDIT_DELAY = 0.4
+
+#: Returned by an edit to clear the selection (None keeps it)
+NO_SELECTION = object()
+
+
+def _finite(value):
+    number = float(value)
+    if not np.isfinite(number):
+        raise ValueError("Numeric values must be finite")
+    return number
 
 
 def defaultScene():
@@ -88,86 +102,9 @@ def defaultScene():
     return scene
 
 
-def _setLaserDivergence(laser, index, value):
-    divergence = np.array(laser.beamDivergence, dtype=float)
-    divergence[index] = value
-    laser.beamDivergence = divergence
-
-
-def _setUsefulLength(laser, index, value):
-    useful = np.array(laser.usefulLength, dtype=float)
-    useful[index] = value
-    laser.usefulLength = useful
-
-
-def _setFocus(camera, value):
-    camera.lens.focusingDistance = value
-
-
-def _setAperture(camera, value):
-    camera.lens.aperture = value
-
-
-def _setRefractiveIndex(part, value):
-    part.material.value = value
-
-
-#: Editable parameters per component type:
-#: (key, label, getter, setter, step)
-PARAMETERS = [
-    (Toolbox.Camera, [
-        ("focus", "Focus distance (m)",
-         lambda c: c.lens.focusingDistance, _setFocus, 0.01),
-        ("aperture", "Aperture (f-number)",
-         lambda c: c.lens.aperture, _setAperture, 0.1),
-    ]),
-    (Toolbox.Laser, [
-        ("energy", "Pulse energy (J)",
-         lambda l: l.pulseEnergy,
-         lambda l, v: setattr(l, "pulseEnergy", v), 0.1),
-        ("thickness", "Sheet thickness divergence (rad)",
-         lambda l: l.beamDivergence[0],
-         lambda l, v: _setLaserDivergence(l, 0, v), 0.001),
-        ("spread", "Sheet spread divergence (rad)",
-         lambda l: l.beamDivergence[1],
-         lambda l, v: _setLaserDivergence(l, 1, v), 0.01),
-        ("usefulStart", "Measurement region start (m)",
-         lambda l: l.usefulLength[0],
-         lambda l, v: _setUsefulLength(l, 0, v), 0.01),
-        ("usefulEnd", "Measurement region end (m)",
-         lambda l: l.usefulLength[1],
-         lambda l, v: _setUsefulLength(l, 1, v), 0.01),
-    ]),
-]
-
 AXES = {"x": np.array([1, 0, 0]),
         "y": np.array([0, 1, 0]),
         "z": np.array([0, 0, 1])}
-
-
-def parameters(obj):
-    """
-    Returns the editable parameters of a component as
-    (key, label, getter, setter, step) tuples, position first.
-    """
-    params = [(axis, "Position %s (m)" % axis,
-               lambda o, i=i: o.origin[i],
-               lambda o, v, i=i: _setPosition(o, i, v), 0.01)
-              for i, axis in enumerate("xyz")]
-    for cls, specs in PARAMETERS:
-        if isinstance(obj, cls):
-            params += specs
-    if (isinstance(obj, Primitives.Volume) and
-            isinstance(obj.material, Library.IdealMaterial)):
-        params.append(("n", "Refractive index",
-                       lambda o: o.material.value, _setRefractiveIndex, 0.01))
-    return params
-
-
-def _setPosition(obj, index, value):
-    target = np.array(obj.origin, dtype=float)
-    target[index] = value
-    obj.translate(target - obj.origin)
 
 
 def retrace(scene, safety=False):
@@ -175,13 +112,13 @@ def retrace(scene, safety=False):
     Recomputes everything that depends on the geometry: laser sheet paths
     (and optionally their reflections for laser safety) and camera mappings.
     """
-    for item in scene.items:
+    for item in Scene.components(scene):
         if isinstance(item, Toolbox.Laser):
             item.clearData()
             item.trace()
             if safety:
                 item.traceReflections()
-    for item in scene.items:
+    for item in Scene.components(scene):
         if isinstance(item, Toolbox.Camera):
             item.clearData()
             item.initialize()
@@ -200,7 +137,7 @@ def renderImage(scene):
         The highest count the sensor can record
     """
     def first(cls):
-        found = [i for i in scene.items if isinstance(i, cls)]
+        found = [i for i in Scene.components(scene) if isinstance(i, cls)]
         if not found:
             raise ValueError("The scene needs a %s" % cls.__name__)
         return found[0]
@@ -235,10 +172,10 @@ class SceneEditor(TrameApp):
         self.scene = scene if scene is not None else defaultScene()
         self._pending = {}
         self._applyTask = None
-        # ponytail: one job at a time, guarded by state.busy; queue edits if
-        # a re-trace ever takes long enough for users to notice
+        self._lock = asyncio.Lock()
+        self._nodes = {}
         self.state.busy = False
-        self.state.selected = 0
+        self.state.selected = []
         self.state.safety = False
         self.state.rotationAxis = "z"
         self.state.rotationAngle = 15
@@ -274,88 +211,299 @@ class SceneEditor(TrameApp):
                 self.renderer.AddActor(actor)
 
     def _refreshPanel(self):
-        items = self.scene.items
-        self.state.components = [{"title": i.name, "kind": type(i).__name__}
-                                 for i in items]
-        obj = items[self.state.selected]
-        self.state.fields = [{"key": key, "label": label,
-                              "value": round(float(get(obj)), 6), "step": step}
-                             for key, label, get, _, step in parameters(obj)]
+        nodes = {}
+
+        def node(obj, parent, fixed=False, title=None):
+            key = str(id(obj))
+            nodes[key] = (obj, parent, fixed)
+            children = []
+            if Scene.isGroup(obj):
+                children.extend(node(child, obj) for child in obj.items)
+            for attr in Scene.SUBCOMPONENTS.get(type(obj), []):
+                children.append(node(getattr(obj, attr), obj, True,
+                                     title=attr.capitalize()))
+            result = {"title": title or obj.name, "value": key}
+            if children:
+                result["children"] = children
+            return result
+
+        self.state.components = [node(item, self.scene) for item in self.scene.items]
+        self._nodes = nodes
+        selected = self.state.selected or []
+        entry = nodes.get(selected[0]) if selected else None
+        obj = entry[0] if entry else None
+        self.state.movable = bool(entry and not entry[2])
+        self.state.hasSelection = bool(entry)
+        fields = []
+        if obj is not None:
+            if not entry[2]:
+                fields.append({"key": "_name", "label": "Name",
+                               "value": obj.name, "kind": "text"})
+            if self.state.movable:
+                for i, axis in enumerate("xyz"):
+                    fields.append({"key": "_pos" + axis,
+                                   "label": "Position %s (mm)" % axis,
+                                   "value": float(obj.origin[i] * 1000),
+                                   "step": 1, "kind": "number"})
+            for param in Scene.parameters(obj):
+                choice = param.unit == "choice"
+                value = param.get(obj)
+                fields.append({
+                    "key": param.key,
+                    "label": param.label + (" (%s)" % param.unit
+                                             if param.unit and not choice else ""),
+                    "value": value if choice else float(value * Scene.UNITS[param.unit]),
+                    "step": param.step,
+                    "kind": "choice" if choice else "number",
+                    "items": list(param.items()) if choice else [],
+                })
+        self.state.fields = fields
 
     # UI -> scene
 
     def setField(self, key, value):
-        try:
-            self._pending[key] = float(value)
-        except (TypeError, ValueError):
-            return  # half-typed number such as "-" or "0."
+        selected = self.state.selected or []
+        if not selected or selected[0] not in self._nodes:
+            return
+        obj = self._nodes[selected[0]][0]
+        field = next((f for f in self.state.fields if f["key"] == key), None)
+        if field and field["kind"] == "number":
+            try:
+                float(value)
+            except (TypeError, ValueError):
+                self._pending.pop((obj, key), None)
+                return
+        self._pending[(obj, key)] = value
         if self._applyTask is not None:
             self._applyTask.cancel()
         self._applyTask = asynchronous.create_task(self._applyLater())
 
     async def _applyLater(self):
         await asyncio.sleep(EDIT_DELAY)
+        self._applyTask = None
         pending, self._pending = self._pending, {}
-        obj = self.scene.items[self.state.selected]
-        setters = {key: setter for key, _, _, setter, _ in parameters(obj)}
 
         def edit():
-            for key, value in pending.items():
-                setters[key](obj, value)
+            live = {entry[0] for entry in self._nodes.values()}
+            touched = set()
+            for (obj, key), value in pending.items():
+                if obj in live:
+                    self._applyField(obj, key, value)
+                    touched.add(obj)
+            for obj in touched:
+                Scene.refresh(obj)
         await self._job(edit)
 
+    def _applyField(self, obj, key, value):
+        """
+        Applies one edited field. A bad value raises ValueError: the error is
+        shown and the panel is re-read, so it shows what the scene holds.
+        """
+        if key == "_name":
+            name = str(value).strip()
+            others = {c.name for c in Scene.components(self.scene) if c is not obj}
+            if not name or name in others:
+                raise ValueError("Name must be nonempty and unique")
+            obj.name = name
+        elif key.startswith("_pos"):
+            target = np.array(obj.origin, dtype=float)
+            target["xyz".index(key[-1])] = _finite(value) / Scene.UNITS["mm"]
+            obj.translate(target - obj.origin)
+        else:
+            param = next((p for p in Scene.parameters(obj) if p.key == key), None)
+            if param is None:
+                return  # no longer applies (e.g. the index after a material change)
+            if param.unit != "choice":
+                value = _finite(value) / Scene.UNITS[param.unit]
+            param.set(obj, value)
+
     def rotateSelected(self):
-        obj = self.scene.items[self.state.selected]
-        angle = np.radians(float(self.state.rotationAngle))
-        axis = AXES[self.state.rotationAxis]
-        self._run(lambda: obj.rotate(angle, axis, obj.origin))
+        selected = self.state.selected or []
+        entry = self._nodes.get(selected[0]) if selected else None
+        if not entry or entry[2]:
+            return
+        obj = entry[0]
+        value = self.state.rotationAngle
+        axis_name = self.state.rotationAxis
+        def edit():
+            angle = float(value)
+            if not np.isfinite(angle):
+                raise ValueError("Rotation angle must be finite")
+            obj.rotate(np.radians(angle), AXES[axis_name], obj.origin)
+        self._run(edit)
 
     def renderCamera(self):
         async def job():
-            self.state.busy = True
-            self.state.flush()
-            try:
-                image, fullScale = await asyncio.to_thread(renderImage,
-                                                           self.scene)
-                self.state.image = imageDataUrl(image, fullScale)
-                self.state.showImage = True
-            except Exception as e:
-                self.state.error = "Could not render: %s" % e
-            finally:
-                self.state.busy = False
+            await self._waitForEdits()
+            async with self._lock:
+                self.state.busy = True
                 self.state.flush()
+                try:
+                    image, fullScale = await asyncio.to_thread(renderImage, self.scene)
+                    self.state.image = imageDataUrl(image, fullScale)
+                    self.state.showImage = True
+                except Exception as e:
+                    self.state.error = "Could not render: %s" % e
+                finally:
+                    self.state.busy = False
+                    self.state.flush()
         asynchronous.create_task(job())
 
     @staticmethod
     def _noEdit():
         pass
 
-    def _run(self, edit):
-        asynchronous.create_task(self._job(edit))
+    def _run(self, edit, completed=None):
+        asynchronous.create_task(self._job(edit, completed))
 
-    async def _job(self, edit):
+    async def _job(self, edit, completed=None):
         """
         Applies an edit and re-traces in a worker thread (numpy releases the
         GIL, so the window stays responsive), then redraws on the main thread.
+        The edit may return a component to select, or NO_SELECTION; the
+        selection is changed here, as trame state belongs to the main thread.
         """
-        if self.state.busy:
-            return
-        self.state.busy = True
-        self.state.flush()
-        safety = self.state.safety
-        try:
-            def work():
-                edit()
-                retrace(self.scene, safety)
-            await asyncio.to_thread(work)
-        except Exception as e:
-            self.state.error = "Could not apply: %s" % e
-        finally:
-            self._redraw()
-            self.ctrl.view_update()
-            self._refreshPanel()
-            self.state.busy = False
+        async with self._lock:
+            self.state.busy = True
             self.state.flush()
+            safety = self.state.safety
+            try:
+                def work():
+                    failure, selection = None, None
+                    try:
+                        selection = edit()
+                    except Exception as e:
+                        failure = e
+                    try:
+                        retrace(self.scene, safety)
+                    except Exception as e:
+                        if failure is None:
+                            failure = e
+                    if failure is not None:
+                        raise failure
+                    return selection
+                selection = await asyncio.to_thread(work)
+                if selection is NO_SELECTION:
+                    self.state.selected = []
+                elif selection is not None:
+                    self.state.selected = [str(id(selection))]
+                if completed is not None:
+                    completed()
+            except Exception as e:
+                self.state.error = "Could not apply: %s" % e
+            finally:
+                self._redraw()
+                self.ctrl.view_update()
+                self._refreshPanel()
+                self.state.busy = False
+                self.state.flush()
+
+    def _destination(self):
+        selected = self.state.selected or []
+        entry = self._nodes.get(selected[0]) if selected else None
+        return entry[0] if entry and Scene.isGroup(entry[0]) else self.scene
+
+    def _add(self, obj, name, destination):
+        names = {item.name for item in Scene.components(self.scene)}
+        candidate, index = name, 2
+        while candidate in names:
+            candidate = "%s %d" % (name, index)
+            index += 1
+        obj.name = candidate
+        destination.append(obj)
+        return obj
+
+    def addComponent(self, kind):
+        destination = self._destination()
+        def edit():
+            constructors = {"Camera": Toolbox.Camera, "Laser": Toolbox.Laser,
+                            "Mirror": Toolbox.Mirror, "Dump": Toolbox.Dump,
+                            "Volume": Primitives.Volume, "Seeding": Toolbox.Seeding,
+                            "Calibration plate": Toolbox.CalibrationPlate,
+                            "Group": Primitives.Assembly}
+            obj = constructors[kind]()
+            if kind in ("Mirror", "Dump"):
+                obj.dimension = np.array([0, 0.1, 0.1])
+            elif kind == "Volume":
+                obj.dimension = np.array([0.1, 0.1, 0.1])
+                obj.surfaceProperty = obj.TRANSPARENT
+                obj.material = Library.IdealMaterial()
+                obj.material.value = 1.33
+            elif kind == "Seeding":
+                obj.volume.dimension = np.array([0.05, 0.05, 0.002])
+                obj.density = 1e9
+                Scene.refresh(obj)
+            name = {"Dump": "Beam dump", "Seeding": "Seeding region"}.get(kind, kind)
+            return self._add(obj, name, destination)
+        self._run(edit)
+
+    def deleteSelected(self):
+        selected = self.state.selected or []
+        entry = self._nodes.get(selected[0]) if selected else None
+        if not entry or entry[2]:
+            return
+        obj, parent, _ = entry
+        def edit():
+            parent.remove(obj)
+            return NO_SELECTION if parent is self.scene else parent
+        self._run(edit)
+
+    def newScene(self):
+        def edit():
+            self.scene = Primitives.Assembly()
+            return NO_SELECTION
+        self._run(edit)
+
+    def openFile(self, file):
+        if not file:
+            return
+        if isinstance(file, list):
+            file = file[0]
+        def edit():
+            loaded = Scene.loads(ClientFile(file).content.decode("utf-8"))
+            retrace(loaded, self.state.safety)
+            self.scene = loaded
+            return NO_SELECTION
+        def completed():
+            self.state.showOpen = False
+            self.state.openUpload = None
+        self._run(edit, completed)
+
+    def uploadSTL(self, file):
+        if not file:
+            return
+        if isinstance(file, list):
+            file = file[0]
+        destination = self._destination()
+        def edit():
+            upload = ClientFile(file)
+            with tempfile.NamedTemporaryFile(suffix=".stl") as temp:
+                temp.write(upload.content)
+                temp.flush()
+                obj = Utils.readSTL(temp.name)
+            return self._add(obj, os.path.splitext(os.path.basename(upload.name))[0]
+                             or "Part", destination)
+        def completed():
+            self.state.showSTL = False
+            self.state.stlUpload = None
+        self._run(edit, completed)
+
+    async def _waitForEdits(self):
+        while self._applyTask is not None:
+            task = self._applyTask
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                pass
+
+    async def saveScene(self):
+        await self._waitForEdits()
+        async with self._lock:
+            try:
+                return Scene.dumps(self.scene)
+            except Exception as e:
+                self.state.error = "Could not save: %s" % e
+                return None
 
     # Layout
 
@@ -363,6 +511,27 @@ class SceneEditor(TrameApp):
         with SinglePageWithDrawerLayout(self.server) as ui:
             ui.title.set_text("PyVSim")
             with ui.toolbar:
+                v3.VBtn("New", click=self.newScene, disabled=("busy",))
+                v3.VBtn("Open", click="showOpen = true", disabled=("busy",))
+                save_trigger = self.server.trigger_name(self.saveScene)
+                v3.VBtn("Save", click=("trigger('%s').then(data => { if (data !== null) "
+                         "utils.download('scene.json', data, 'application/json') })"
+                         % save_trigger),
+                         disabled=("busy",))
+                with v3.VMenu():
+                    with v3.Template(v_slot_activator="{ props }"):
+                        v3.VBtn("Add", v_bind="props", disabled=("busy",))
+                    with v3.VList():
+                        for kind, title in (("Camera", "Camera"), ("Laser", "Laser"),
+                                            ("Mirror", "Mirror"), ("Dump", "Beam dump"),
+                                            ("Volume", "Volume"), ("Seeding", "Seeding region"),
+                                            ("Calibration plate", "Calibration plate"),
+                                            ("Group", "Group")):
+                            v3.VListItem(title=title, click=(self.addComponent,
+                                                          "['%s']" % kind))
+                        v3.VListItem(title="STL model", click="showSTL = true")
+                v3.VBtn("Delete", click=self.deleteSelected,
+                        disabled=("busy || !movable",))
                 v3.VSpacer()
                 v3.VSwitch(v_model=("safety",), label="Laser safety",
                            hide_details=True, density="compact",
@@ -377,24 +546,29 @@ class SceneEditor(TrameApp):
 
             with ui.drawer as drawer:
                 drawer.width = 320
-                with v3.VList(density="compact"):
-                    v3.VListSubheader("Scene")
-                    v3.VListItem(v_for="(item, i) in components", key="i",
-                                 title=("item.title",),
-                                 subtitle=("item.kind",),
-                                 active=("i === selected",),
-                                 click="selected = i")
+                v3.VListSubheader("Scene")
+                v3.VTreeview(items=("components",), activatable=True,
+                             activated=("selected",),
+                             update_activated="selected = $event",
+                             density="compact", open_all=True)
                 v3.VDivider()
                 with v3.VContainer(classes="pa-3"):
-                    v3.VTextField(v_for="f in fields", key="f.key",
+                    v3.VTextField(v_for="f in fields.filter(x => x.kind !== 'choice')",
+                                  key="f.key",
                                   label=("f.label",),
                                   model_value=("f.value",),
-                                  step=("f.step",), type="number",
+                                  step=("f.step",), type=("f.kind",),
                                   density="compact", classes="mb-2",
                                   hide_details=True, disabled=("busy",),
                                   update_modelValue=(self.setField,
                                                      "[f.key, $event]"))
-                    with v3.VRow(dense=True, align="center", classes="mt-2"):
+                    v3.VSelect(v_for="f in fields.filter(x => x.kind === 'choice')",
+                               label=("f.label",),
+                               model_value=("f.value",), items=("f.items",),
+                               density="compact", classes="mb-2", hide_details=True,
+                               disabled=("busy",),
+                               update_modelValue=(self.setField, "[f.key, $event]"))
+                    with v3.VRow(v_if="movable", dense=True, align="center", classes="mt-2"):
                         with v3.VCol(cols=4):
                             v3.VSelect(v_model=("rotationAxis",),
                                        items=("['x', 'y', 'z']",),
@@ -409,6 +583,18 @@ class SceneEditor(TrameApp):
                                     disabled=("busy",), block=True)
 
             with ui.content:
+                with v3.VDialog(v_model=("showOpen", False), max_width="500px"):
+                    with v3.VCard(title="Open scene"):
+                        v3.VFileInput(label="Open scene", v_bind="{ accept: '.json,application/json' }",
+                                      v_model=("openUpload",),
+                                      update_modelValue=(self.openFile, "[$event]"))
+                        v3.VBtn("Close", click="showOpen = false")
+                with v3.VDialog(v_model=("showSTL", False), max_width="500px"):
+                    with v3.VCard(title="STL model"):
+                        v3.VFileInput(label="STL model", v_bind="{ accept: '.stl' }",
+                                      v_model=("stlUpload",),
+                                      update_modelValue=(self.uploadSTL, "[$event]"))
+                        v3.VBtn("Close", click="showSTL = false")
                 with v3.VContainer(fluid=True, classes="pa-0 fill-height"):
                     view = vtk_widgets.VtkRemoteView(self.window,
                                                      interactive_ratio=1)
@@ -429,7 +615,11 @@ class SceneEditor(TrameApp):
 
 def main():
     # trame parses the command line: --server, --app, --port, --host
-    SceneEditor().server.start()
+    server = get_server(client_type="vue3")
+    server.cli.add_argument("scene", nargs="?", help="Scene JSON file")
+    args, _ = server.cli.parse_known_args()
+    SceneEditor(scene=Scene.load(args.scene) if args.scene else None,
+                server=server).server.start()
 
 
 if __name__ == "__main__":

@@ -1489,7 +1489,8 @@ class Plane(Part):
         self.points = np.einsum('ij,j->ij',
                                 Plane.PARAMETRIC_COORDS, self.dimension)
         self.points = (np.tile(self.points[:,1],(GLOBAL_NDIM,1)).T * self.y + 
-                       np.tile(self.points[:,2],(GLOBAL_NDIM,1)).T * self.z)
+                       np.tile(self.points[:,2],(GLOBAL_NDIM,1)).T * self.z +
+                       self.origin)
           
     def parametricToPhysical(self,coordinates):
         """
@@ -1608,7 +1609,8 @@ class Volume(Part):
         self.points = Volume.PARAMETRIC_COORDS * np.tile(self.dimension,(8,1))
         self.points =((np.reshape(self.points[:,0],(8,1,1)) * self.x).squeeze()+ 
                       (np.reshape(self.points[:,1],(8,1,1)) * self.y).squeeze()+ 
-                      (np.reshape(self.points[:,2],(8,1,1)) * self.z).squeeze()) 
+                      (np.reshape(self.points[:,2],(8,1,1)) * self.z).squeeze() +
+                      self.origin)
         
     def expand(self, factor):
         """

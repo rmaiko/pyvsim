@@ -616,7 +616,8 @@ class Lens(Primitives.Part, Core.PyvsimDatabasable):
     def __init__(self):
         Primitives.Part.__init__(self)
         Core.PyvsimDatabasable.__init__(self)
-        self.name            = 'Lens '+ str(self.id)
+        #: The defaults below are the library entry of this name
+        self.name            = 'Generic 100mm'
         self.dbName          = "lenses"
         self.dbParameters    = ["color", "opacity", "diameter", "length",
                                 "flangeFocalDistance", "F", "_H_fore_scalar",
