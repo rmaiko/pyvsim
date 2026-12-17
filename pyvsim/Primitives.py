@@ -359,27 +359,24 @@ class Component(Core.PyvsimObject):
 
         assert (np.linalg.det(M) - 1)**2 < GLOBAL_TOL # prop of rotation Matrix
         
-        # Formulation from Wikipedia (See documentation above)
-        D,V = np.linalg.eig(M)
-        D = np.real(D)
-        V = np.real(V)
-
-        # Verifies that the matrix M is a rotation Matrix
-        assert ((D-1)**2 < GLOBAL_TOL).any() 
-
-        axis  = np.squeeze(V[:,(D-1)**2 < GLOBAL_TOL].T)
-        cosAngle = (np.trace(M)-1)/2
-        # Sometimes small numeric errors are found, so must correct them,
-        # otherwise np.arrccos returns nan
-        if (abs(cosAngle) > 1): 
-            cosAngle = np.sign(cosAngle)
-        angle = np.arccos(cosAngle)
-
-        # We can't know the right rotation, so we must check
-        if Utils.aeq(Utils.rotateVector(Xold, angle, axis), Xnew):
-            self.rotate(angle,axis,pivotPoint)
+        # Axis-angle from the rotation matrix (see documentation above): the
+        # axis comes from the antisymmetric part and the angle from atan2,
+        # which stay accurate for small angles; near 180 degrees, where the
+        # antisymmetric part vanishes, the axis is the eigenvector of
+        # eigenvalue 1 (well separated there)
+        w = np.array([M[2,1] - M[1,2], M[0,2] - M[2,0], M[1,0] - M[0,1]])
+        angle = np.arctan2(np.linalg.norm(w), np.trace(M) - 1)
+        if angle < np.pi / 2:
+            axis = w / np.linalg.norm(w)
         else:
-            self.rotate(-angle,axis,pivotPoint)
+            D,V = np.linalg.eig(M)
+            axis = np.real(V[:, np.argmin(np.abs(D - 1))])
+
+        # M may be the transpose of the rotation, so take the direction of
+        # rotation that reproduces the new axes best
+        error = lambda a: np.linalg.norm(Utils.rotateVector(Xold, a, axis) - Xnew)
+        self.rotate(angle if error(angle) <= error(-angle) else -angle,
+                    axis, pivotPoint)
     
     def clearData(self):
         """

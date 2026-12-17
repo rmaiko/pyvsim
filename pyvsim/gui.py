@@ -56,6 +56,11 @@ EDIT_DELAY = 0.4
 NO_SELECTION = object()
 
 
+def _shown(value):
+    """A value for display: 6 significant digits (edits use exact values)"""
+    return float("%.6g" % value)
+
+
 def _finite(value):
     number = float(value)
     if not np.isfinite(number):
@@ -174,11 +179,16 @@ class SceneEditor(TrameApp):
         self._applyTask = None
         self._lock = asyncio.Lock()
         self._nodes = {}
+        self._pickStart = None
+        self._pickDragged = False
         self.state.busy = False
         self.state.selected = []
         self.state.safety = False
         self.state.rotationAxis = "z"
         self.state.rotationAngle = 15
+        self.state.aimTarget = "_point"
+        for axis in "XYZ":
+            self.state["aim" + axis] = 0
         self.state.image = None
         self.state.showImage = False
         self.state.error = ""
@@ -204,11 +214,48 @@ class SceneEditor(TrameApp):
 
     def _redraw(self):
         self.renderer.RemoveAllViewProps()
+        self._actorObjects = {}
         plotter = System.VTKPlotter()
+        visit = plotter.visit
+
+        def record(obj):
+            start = len(plotter.actorList)
+            visit(obj)
+            for actor in plotter.actorList[start:]:
+                if actor is not None:
+                    self._actorObjects[actor] = obj
+
+        plotter.visit = record
         self.scene.acceptVisitor(plotter)
         for actor in plotter.actorList:
             if actor is not None:
                 self.renderer.AddActor(actor)
+
+    def _pickPress(self, position):
+        self._pickStart = np.array([position["x"], position["y"]])
+        self._pickDragged = False
+
+    def _pickMove(self, position):
+        if self._pickStart is not None:
+            current = np.array([position["x"], position["y"]])
+            if np.linalg.norm(current - self._pickStart) > 4:
+                self._pickDragged = True
+
+    def pick(self, event):
+        start, self._pickStart = self._pickStart, None
+        if start is None or self._pickDragged or self.state.busy:
+            return
+        position, size = event["position"], event["size"]
+        width, height = self.window.GetSize()
+        picker = vtk.vtkPropPicker()
+        picker.Pick(position["x"] * width / size[0],
+                    position["y"] * height / size[1], 0, self.renderer)
+        obj = self._actorObjects.get(picker.GetViewProp())
+        while obj is not None:
+            if str(id(obj)) in self._nodes:  # not ==: Assembly.__eq__ matches parts
+                self.state.selected = [str(id(obj))]
+                return
+            obj = obj.parent
 
     def _refreshPanel(self):
         nodes = {}
@@ -243,7 +290,13 @@ class SceneEditor(TrameApp):
                 for i, axis in enumerate("xyz"):
                     fields.append({"key": "_pos" + axis,
                                    "label": "Position %s (mm)" % axis,
-                                   "value": float(obj.origin[i] * 1000),
+                                   "value": _shown(obj.origin[i] * 1000),
+                                    "step": 1, "kind": "number"})
+                for key, label, angle in zip(
+                        ("_yaw", "_pitch", "_roll"), ("Yaw", "Pitch", "Roll"),
+                        Scene.orientation(obj)):
+                    fields.append({"key": key, "label": label + " (deg)",
+                                   "value": _shown(np.degrees(angle)),
                                    "step": 1, "kind": "number"})
             for param in Scene.parameters(obj):
                 choice = param.unit == "choice"
@@ -252,12 +305,18 @@ class SceneEditor(TrameApp):
                     "key": param.key,
                     "label": param.label + (" (%s)" % param.unit
                                              if param.unit and not choice else ""),
-                    "value": value if choice else float(value * Scene.UNITS[param.unit]),
+                    "value": value if choice else _shown(value * Scene.UNITS[param.unit]),
                     "step": param.step,
                     "kind": "choice" if choice else "number",
                     "items": list(param.items()) if choice else [],
                 })
         self.state.fields = fields
+        self.state.canAim = isinstance(obj, (Toolbox.Camera, Toolbox.Laser))
+        targets = [{"title": item.name, "value": str(id(item))}
+                   for item in Scene.components(self.scene) if item is not obj]
+        self.state.aimTargets = targets + [{"title": "Point...", "value": "_point"}]
+        if self.state.aimTarget not in {item["value"] for item in self.state.aimTargets}:
+            self.state.aimTarget = "_point"
 
     # UI -> scene
 
@@ -309,6 +368,10 @@ class SceneEditor(TrameApp):
             target = np.array(obj.origin, dtype=float)
             target["xyz".index(key[-1])] = _finite(value) / Scene.UNITS["mm"]
             obj.translate(target - obj.origin)
+        elif key in ("_yaw", "_pitch", "_roll"):
+            angles = list(Scene.orientation(obj))
+            angles[("_yaw", "_pitch", "_roll").index(key)] = np.radians(_finite(value))
+            Scene.setOrientation(obj, *angles)
         else:
             param = next((p for p in Scene.parameters(obj) if p.key == key), None)
             if param is None:
@@ -347,6 +410,25 @@ class SceneEditor(TrameApp):
                 finally:
                     self.state.busy = False
                     self.state.flush()
+        asynchronous.create_task(job())
+
+    def aimSelected(self):
+        selected = self.state.selected or []
+        entry = self._nodes.get(selected[0]) if selected else None
+        if not entry or not isinstance(entry[0], (Toolbox.Camera, Toolbox.Laser)):
+            return
+        obj = entry[0]
+        target = self._nodes.get(self.state.aimTarget)
+        point = [self.state["aim" + axis] for axis in "XYZ"]
+
+        def edit():
+            destination = (Scene.center(target[0]) if target else
+                           np.array([_finite(v) for v in point]) / Scene.UNITS["mm"])
+            Scene.aimAt(obj, destination)
+
+        async def job():
+            await self._waitForEdits()
+            await self._job(edit)
         asynchronous.create_task(job())
 
     @staticmethod
@@ -581,6 +663,20 @@ class SceneEditor(TrameApp):
                         with v3.VCol(cols=4):
                             v3.VBtn("Rotate", click=self.rotateSelected,
                                     disabled=("busy",), block=True)
+                    with v3.VContainer(v_if="canAim", classes="pa-0 mt-4"):
+                        v3.VSelect(v_model=("aimTarget",), items=("aimTargets",),
+                                   label="Aim at", density="compact",
+                                   hide_details=True, disabled=("busy",))
+                        with v3.VRow(v_if="aimTarget === '_point'", dense=True):
+                            for axis in "xyz":
+                                with v3.VCol(cols=4):
+                                    v3.VTextField(
+                                        v_model=("aim" + axis.upper(),),
+                                        type="number", label="Target %s (mm)" % axis,
+                                        density="compact", hide_details=True,
+                                        disabled=("busy",))
+                        v3.VBtn("Aim", click=self.aimSelected,
+                                disabled=("busy",), block=True, classes="mt-2")
 
             with ui.content:
                 with v3.VDialog(v_model=("showOpen", False), max_width="500px"):
@@ -597,7 +693,12 @@ class SceneEditor(TrameApp):
                         v3.VBtn("Close", click="showSTL = false")
                 with v3.VContainer(fluid=True, classes="pa-0 fill-height"):
                     view = vtk_widgets.VtkRemoteView(self.window,
-                                                     interactive_ratio=1)
+                        interactive_ratio=1,
+                        picking_modes=("['click']",),
+                        interactor_events=("pickEvents", ["LeftButtonPress", "MouseMove"]),
+                        LeftButtonPress=(self._pickPress, "[$event.position]"),
+                        MouseMove=(self._pickMove, "[$event.position]"),
+                        click=(self.pick, "[$event]"))
                     self.ctrl.view_update = view.update
                     self.ctrl.view_reset_camera = view.reset_camera
 

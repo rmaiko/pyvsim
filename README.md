@@ -86,6 +86,14 @@ only. For a native window instead, `pip install "pywebview[qt]"` and add
 
 Browse groups and camera lenses in the scene tree; rename components, edit
 parameters in display units (including positions in mm), or rotate them.
+Click an object in the 3D view to select its nearest scene-tree component
+(including camera lenses); dragging still orbits, and empty space keeps the
+selection. Movable components expose yaw, pitch and roll in degrees using
+`R = Rz(yaw) Ry(pitch) Rx(roll)`; at pitch ±90°, roll is displayed as zero.
+The separate rotate-by-degrees control remains available. Cameras and lasers
+can "Aim at" another component's centre or a "Point..." entered in mm:
+their +x axis points at the target while preserving their current up direction
+as closely as possible. A target at the component's own centre or origin is rejected.
 Edits re-trace the whole scene after a short typing pause. Add equipment,
 volumes, groups or uploaded STL models, and delete selected components.
 New starts an empty scene; Open and Save exchange JSON scene files.

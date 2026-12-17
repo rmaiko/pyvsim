@@ -249,6 +249,75 @@ def components(assembly):
             yield from components(item)
 
 
+def orientation(obj):
+    """Return yaw, pitch and roll in radians for Rz(yaw) Ry(pitch) Rx(roll).
+
+    At gimbal lock roll is zero and yaw represents the remaining rotation.
+    """
+    x, y, z = obj.x, obj.y, obj.z
+    pitch = np.arctan2(-x[2], np.hypot(x[0], x[1]))
+    if np.hypot(x[0], x[1]) < 1e-10:
+        return (np.arctan2(-y[0], y[1]), pitch, 0.)
+    return (np.arctan2(x[1], x[0]), pitch, np.arctan2(y[2], z[2]))
+
+
+def setOrientation(obj, yaw, pitch, roll):
+    """Set absolute yaw, pitch and roll in radians, rotating about the origin."""
+    angles = np.asarray([yaw, pitch, roll], dtype=float)
+    if angles.shape != (3,) or not np.all(np.isfinite(angles)):
+        raise ValueError("Orientation must contain three finite angles")
+    yaw, pitch, roll = angles
+    cr, sr = np.cos(roll), np.sin(roll)
+    cp, sp = np.cos(pitch), np.sin(pitch)
+    cy, sy = np.cos(yaw), np.sin(yaw)
+    x = np.array([cy * cp, sy * cp, -sp])
+    y = np.array([cy * sp * sr - sy * cr,
+                  sy * sp * sr + cy * cr, cp * sr])
+    obj.alignTo(x, y)
+
+
+def center(obj):
+    """Return the mean part center in world coordinates, or the origin."""
+    if isinstance(obj, Toolbox.Seeding):
+        return center(obj.volume)
+    if isinstance(obj, Primitives.Part):
+        if obj.points is not None and np.size(obj.points):
+            return np.mean(obj.points, axis=0)
+    elif isinstance(obj, Primitives.Assembly):
+        def partCenters(assembly):
+            for item in assembly.items:
+                if isinstance(item, Primitives.Part):
+                    yield center(item)
+                elif isinstance(item, Primitives.Assembly):
+                    yield from partCenters(item)
+        centers = list(partCenters(obj))
+        if centers:
+            return np.mean(centers, axis=0)
+    return np.array(obj.origin, dtype=float)
+
+
+def aimAt(obj, target):
+    """Point local +x at a world target, preserving local +y where possible."""
+    target = np.asarray(target, dtype=float)
+    if target.shape != (3,) or not np.all(np.isfinite(target)):
+        raise ValueError("Target must contain three finite coordinates")
+    if np.allclose(target, center(obj), rtol=0, atol=1e-12):
+        raise ValueError("Target must differ from the component center and origin")
+    direction = target - obj.origin
+    length = np.linalg.norm(direction)
+    if not np.isfinite(length) or length <= 1e-12:
+        raise ValueError("Target must differ from the component center and origin")
+    x = direction / length
+    y = obj.y - np.dot(obj.y, x) * x
+    length = np.linalg.norm(y)
+    if length < 1e-10:
+        y = obj.z - np.dot(obj.z, x) * x
+    # Remove cancellation residue before normalizing a nearly parallel projection.
+    y = y - np.dot(y, x) * x
+    y = y / np.linalg.norm(y)
+    obj.alignTo(x, y)
+
+
 # Saving
 
 def _toList(vector):
@@ -411,4 +480,121 @@ if __name__ == "__main__":
         raise AssertionError("unknown type must raise ValueError")
     except ValueError:
         pass
+
+    # Orientation, aiming and geometric centers
+    part = Primitives.Volume()
+    for angles in ([0.2, -0.3, 0.4], [0.7, np.pi / 2, -0.5],
+                   [-0.6, -np.pi / 2, 0.9]):
+        setOrientation(part, *angles)
+        basis = np.array([part.x, part.y, part.z])
+        recovered = orientation(part)
+        if abs(abs(angles[1]) - np.pi / 2) < 1e-10:
+            assert recovered[2] == 0
+        other = Primitives.Volume()
+        setOrientation(other, *recovered)
+        assert np.allclose([other.x, other.y, other.z], basis)
+    random = np.random.default_rng(42)
+    for _ in range(100):
+        angles = random.uniform([-np.pi, -np.deg2rad(89), -np.pi],
+                                [np.pi, np.deg2rad(89), np.pi])
+        setOrientation(part, *angles)
+        assert np.allclose(orientation(part), angles, atol=1e-7)
+        basis = np.array([part.x, part.y, part.z])
+        assert np.allclose(basis @ basis.T, np.eye(3))
+    tiny = Primitives.Volume()
+    setOrientation(tiny, 1e-6, 0, 0)  # alignTo ignores turns below 1e-8
+    assert np.allclose(tiny.x, [np.cos(1e-6), np.sin(1e-6), 0],
+                       rtol=0, atol=1e-12)
+    for offset in (1e-9, 1e-11):
+        setOrientation(tiny, 0.3, -0.4, 0.7)
+        oldZ = tiny.z.copy()
+        target = tiny.origin + tiny.y + offset * tiny.x
+        direction = target - tiny.origin
+        direction /= np.linalg.norm(direction)
+        aimAt(tiny, target)
+        assert np.dot(tiny.x, direction) > 0.99999
+        assert abs(np.dot(tiny.x, tiny.y)) < 1e-12
+        if offset < 1e-10:
+            assert np.dot(tiny.y, oldZ) > 0.99999
+    small = Primitives.Volume()
+    small.translate(np.array([1., 2., 3.]))
+    origin = small.origin.copy()
+    points = small.points.copy()
+    for degrees in (0.1, 0.11, 0.01, 0.0, -0.01):
+        angle = np.deg2rad(degrees)
+        setOrientation(small, angle, 0, 0)
+        assert np.allclose(small.x, [np.cos(angle), np.sin(angle), 0])
+        assert np.allclose(small.y, [-np.sin(angle), np.cos(angle), 0])
+        assert np.allclose(small.origin, origin)
+        assert small.points.shape == points.shape
+        assert np.allclose(np.linalg.norm(small.points - origin, axis=1),
+                           np.linalg.norm(points - origin, axis=1))
+    angle = np.deg2rad(0.1)
+    target = origin + np.array([np.cos(angle), np.sin(angle), 0])
+    aimAt(small, target)
+    assert np.allclose(small.x, target - origin)
+    assert np.allclose(small.origin, origin)
+    assert small.points.shape == points.shape
+    basis = np.array([part.x, part.y, part.z])
+    aimAt(part, part.origin + part.y)
+    assert np.allclose(part.x, basis[1])
+    assert np.allclose(part.y, basis[2])
+    assert np.allclose(np.dot(part.x, part.y), 0)
+    assert np.allclose(center(part), np.mean(part.points, axis=0))
+    empty = Primitives.Part()
+    empty._origin = np.array([1., 2., 3.])
+    assert np.allclose(center(empty), empty.origin)
+    group = Primitives.Assembly()
+    group.append(empty)
+    group.append(part)
+    assert np.allclose(center(group), (center(empty) + center(part)) / 2)
+    seed = Toolbox.Seeding()
+    assert np.allclose(center(seed), center(seed.volume))
+    for invalid in (np.nan, np.inf, -np.inf):
+        try:
+            setOrientation(part, invalid, 0, 0)
+            raise AssertionError("invalid orientation must raise ValueError")
+        except ValueError:
+            pass
+    for invalid in ([np.nan, 0, 0], [np.inf, 0, 0], [1, 2]):
+        try:
+            aimAt(part, invalid)
+            raise AssertionError("invalid target must raise ValueError")
+        except ValueError:
+            pass
+    try:
+        aimAt(part, part.origin)
+        raise AssertionError("zero direction must raise ValueError")
+    except ValueError:
+        pass
+
+    default = gui.defaultScene()
+    for component in components(default):
+        def partPoints(obj):
+            if isinstance(obj, Primitives.Part):
+                return [obj.points.copy()]
+            if isinstance(obj, Primitives.Assembly):
+                return [points for item in obj.items for points in partPoints(item)]
+            return []
+        origin = component.origin.copy()
+        basis = np.array([component.x, component.y, component.z])
+        points = partPoints(component)
+        setOrientation(component, *np.radians(np.degrees(orientation(component))))
+        assert np.array_equal(component.origin, origin)
+        assert np.array_equal([component.x, component.y, component.z], basis)
+        assert all(np.array_equal(a, b) for a, b in zip(points, partPoints(component)))
+    camera = next(c for c in components(default) if isinstance(c, Toolbox.Camera))
+    plate = next(c for c in components(default)
+                 if isinstance(c, Toolbox.CalibrationPlate))
+    assert not np.allclose(center(camera), camera.origin)
+    try:
+        aimAt(camera, center(camera))
+        raise AssertionError("own center must raise ValueError")
+    except ValueError:
+        pass
+    direction = center(plate) - camera.origin
+    direction /= np.linalg.norm(direction)
+    aimAt(camera, center(plate))
+    assert np.dot(camera.x, direction) > 0.99999
+    assert abs(np.dot(camera.x, camera.y)) < 1e-10
     print("Scene module is running ok")
