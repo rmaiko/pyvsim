@@ -26,7 +26,7 @@ a facade pattern was implemented (what is also good, should we change the db)
 """
 import couchdb
 import json
-import System
+from . import System
 
 class Couchpyvsim(object):
     COUCH   = None
@@ -42,16 +42,16 @@ class Couchpyvsim(object):
         
     def _initializeDB(self):
         if Couchpyvsim.COUCH is None:
-            print "Connecting to DB ", self.dburl
+            print("Connecting to DB ", self.dburl)
             try:
                 couch = couchdb.Server(self.dburl)
                 couch.resource.credentials = (self.username, self.password)
             except couchdb.http.ServerError, e:
                 raise e
-            print "Connection open, waiting for answer",
+            print("Connection open, waiting for answer", end=" ")
             while not couch.__nonzero__():
-                print ".",
-            print "Connection successful"
+                print(".", end=" ")
+            print("Connection successful")
             
             Couchpyvsim.COUCH = couch
         
@@ -80,12 +80,12 @@ class Couchpyvsim(object):
             self.db[name] = dbdict()
         except couchdb.http.ResourceConflict:
             if overwrite:
-                print "Overwriting existing entry"
+                print("Overwriting existing entry")
                 doc = self.db[name]
                 self.db.delete(doc)
                 self.db[name] = dbdict()
             else:
-                print "Could not write to DB, probably doc already exists"
+                print("Could not write to DB, probably doc already exists")
                 raise ValueError
             
     def fromdb(self, name):

@@ -7,10 +7,13 @@ the lab.
 
 ## Requirements
 
-- **Python 2.7**: the code uses `print` statements and implicit relative imports.
-- numpy, scipy, matplotlib
-- GDAL Python bindings (`import gdal`, required by `pyvsim.Toolbox`)
-- VTK Python bindings, optional: used for 3D plotting; use `mode="mpl"` without it
+- Python 3 (tested on 3.15)
+- numpy 2, scipy, matplotlib, Pillow (to save sensor images as TIFF)
+- VTK 9, optional: used for 3D plotting; use `mode="mpl"` without it
+
+```bash
+pip install numpy scipy matplotlib pillow vtk
+```
 
 ## Quick start
 
@@ -18,11 +21,24 @@ the lab.
 cd examples
 python demo.py            # a prism dispersing a ray bundle
 python demo2.py
-python demo_airplane.py
+python demo_airplane.py   # needs halfmodel.stl, which is not in the repo
 ```
 
 The examples run from `examples/` and add `../` to `sys.path`; there is no
 install step.
+
+## Tests
+
+The physics checks live in each module's `__main__` block. Run them from the
+repository root:
+
+```bash
+python -m pyvsim.Utils                 # doctests
+python -m pyvsim.Primitives            # geometry, refraction, ray tracing
+python -m pyvsim.MieUtils
+python -m pyvsim.mie_phase_functions
+python -m pyvsim.Toolbox               # full PIV pipeline, writes test01.tif
+```
 
 Minimal script:
 

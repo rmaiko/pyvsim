@@ -54,7 +54,7 @@ def Tau(pi, costheta):
     Returns
     -------
     tau : numpy.array (n)
-        An array containing the values of the \Theta function    
+        An array containing the values of the \\Theta function    
     """
     tau     = np.empty_like(pi)
     n       = np.arange(len(pi))+1
@@ -124,7 +124,7 @@ def Pi(nmax, costheta):
         The number of coefficients to be calculated
         
     costheta: np.array (N)
-        The angles (in radians) to be used as input to the \Pi function
+        The angles (in radians) to be used as input to the \\Pi function
         
     Returns
     -------
@@ -199,7 +199,7 @@ def mie_abcd(m, x):
     #
     # Parameter calculation
     # 
-    nmax        = np.around(2 + np.max(x) + 4*(np.max(x)**(1/3)))
+    nmax        = int(np.around(2 + np.max(x) + 4*(np.max(x)**(1/3))))
     n           = np.arange(1,nmax+1)
     nu          = n+0.5
     z           = m*x
@@ -307,7 +307,7 @@ def mieScatteringCrossSections(refractiveIndex,
     header       = np.tile(Header(nmax), (nd,1)).T
     for (i, ctheta) in enumerate(cos_theta):
         pigen        = Pi(nmax, ctheta)
-        pitemp       = np.fromiter(pigen, np.float)
+        pitemp       = np.fromiter(pigen, float)
         tautemp      = Tau(pitemp, ctheta)
         pi[i,:,:]    = np.tile(pitemp[:-1],(nd,1)).T
         tau[i,:,:]   = np.tile(tautemp[:-1], (nd,1)).T
@@ -385,7 +385,7 @@ def distributedSCS(refractiveIndex,
     return (np.sum(scs[0] * distribution, 1), np.sum(scs[1] * distribution, 1))
   
 if __name__ == "__main__":
-    import Utils
+    from . import Utils
     tic = Utils.Tictoc()
     import matplotlib.pyplot as plt
     
@@ -424,9 +424,9 @@ if __name__ == "__main__":
     #
     # Just comment out this area
     apertureAngle = 0
-    kernel = np.ones(apertureAngle*len(theta)/180)
+    kernel = np.ones(int(apertureAngle*len(theta)/180))
     kernel = kernel / len(kernel)
-    print "Kernel is %d elements long" % len(kernel)
+    print("Kernel is %d elements long" % len(kernel))
     
     # This is useful in case you need to check the particle size distribution
     #for s in scs1:
@@ -439,13 +439,12 @@ if __name__ == "__main__":
         
     # Plotting the distribution scattering properties
     plt.figure(facecolor = [1,1,1])
-    plt.hold(True)
     plt.plot(theta*180/np.pi, scs1, label = "Whole distribution")
     
     # This is used to plot the individual contributions (scattering of a single
     # diameter)
     for n in range(0,len(diam),int(len(diam)/5.)):
-        print n, diam[n]
+        print(n, diam[n])
         scs2 = distributedSCS(1.45386, 
                           np.array([diam[n]]), 
                           1, #np.array([perc[n]]), 

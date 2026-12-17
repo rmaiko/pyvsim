@@ -29,7 +29,7 @@ import numpy as np
 import scipy.linalg
 import time
 import warnings
-import ConfigParser
+import configparser
 
 CONFIG_FILE = "./config.dat"
 
@@ -64,7 +64,7 @@ HEXA_CONN_PARTIAL = np.array([[1,4,0],
                             [2,7,6]])
 
 def readConfig(section, field):
-    parser = ConfigParser.SafeConfigParser()
+    parser = configparser.ConfigParser()
     parser.read(CONFIG_FILE)
     return parser.get(section, field)
 
@@ -613,7 +613,7 @@ def KQ(A):
 #    print "Q\n", Q
 
     if np.max(np.abs(A[:,:3] - np.dot(K,Q))) > 1e-10:
-        print "WARNING - KQ decomposition failed, residue: \n", A - np.dot(K,Q)
+        print("WARNING - KQ decomposition failed, residue: \n", A - np.dot(K,Q))
         
     return K / K[-1,-1], Q
 
@@ -780,7 +780,7 @@ def readSTL(filename):
     obj.name            = filename
     obj.surfaceProperty = obj.OPAQUE
     
-    print "Read %i triangles" % np.size(cts,0)
+    print("Read %i triangles" % np.size(cts,0))
     
     return obj
 
@@ -1104,7 +1104,7 @@ class Tictoc(object):
         >>> tic = Tictoc()
         >>> tic.tic()
         """
-        self.begin = time.clock()
+        self.begin = time.perf_counter()
         
     def toc(self,n=None):
         """
@@ -1127,15 +1127,15 @@ class Tictoc(object):
         ...
         
         """
-        t = (time.clock()-self.begin)
+        t = (time.perf_counter()-self.begin)
         if t == 0:
-            print "Elapsed time too short to measure"
+            print("Elapsed time too short to measure")
             return 0
         if n is None:
-            print "Elapsed time: %f seconds" % t
+            print("Elapsed time: %f seconds" % t)
             return t
         else:
-            print "Can execute: %f calculations / second" % (n/t)
+            print("Can execute: %f calculations / second" % (n/t))
             return n/t
            
 def quadArea(p1,p2,p3,p4): 
@@ -1186,7 +1186,8 @@ def displayProfile(filename):
     p.strip_dirs().sort_stats('cumulative').print_stats(70)
 
 if __name__ == "__main__":
-    print "Will execute doctest"
+    print("Will execute doctest")
     import doctest
+    np.set_printoptions(legacy="1.13")  # expected outputs use the numpy 1.x format
     doctest.testmod()
-    print "If nothing was printed, Utils module is running ok"
+    print("If nothing was printed, Utils module is running ok")

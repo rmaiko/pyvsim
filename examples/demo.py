@@ -83,7 +83,7 @@ if __name__=="__main__":
     # 
     # The coefficients here are for BK7 crown glass, try playing around
     material   = pyvsim.Library.Glass()
-    print "Material name       : ", material.name
+    print("Material name       : ", material.name)
 #    material.refractiveIndexConstants = \
 #                            np.array([[1.03961212, 0.00600069867],
 #                                      [0.23179234, 0.02001791440],
@@ -99,9 +99,9 @@ if __name__=="__main__":
     
     
     # Not let's trace
-    print "Tracing ray bundle"
-    print "Pre allocated steps : ", bundle.preAllocatedSteps
-    print "Step ray trace      : ", bundle.stepRayTrace
+    print("Tracing ray bundle")
+    print("Pre allocated steps : ", bundle.preAllocatedSteps)
+    print("Step ray trace      : ", bundle.stepRayTrace)
     tic = pyvsim.Utils.Tictoc()
     tic.tic()
     # The bundle knows where to trace because it is in the same
@@ -109,7 +109,7 @@ if __name__=="__main__":
     # every part has to be inserted at the same assembly?
     bundle.trace()
     tic.toc()
-    print "Number of steps     : ", bundle.steps
+    print("Number of steps     : ", bundle.steps)
     
     # Example of  how structure can be represented as a tree
 #     print assembly
@@ -119,24 +119,24 @@ if __name__=="__main__":
     pyvsim.System.plot(assembly,mode="vtk") # Comment if you don't have python VTK
     # VTK is default, if you don't have it, will
     # plot using matplotlib
-    print "\n Original config ", assembly.__hash__() == assembly[0].parent.__hash__()
-    print type(assembly)
-    print type(assembly[0].parent)
-    print
+    print("\n Original config ", assembly.__hash__() == assembly[0].parent.__hash__())
+    print(type(assembly))
+    print(type(assembly[0].parent))
+    print()
     
     # Demonstrating how to save and load the simulation
     tic.tic()
     pyvsim.System.save(assembly, "./test_pickle.dat")       # Not human readable
     temp = pyvsim.System.load("./test_pickle.dat")
-    print "Successfully saved and loaded pickle"
+    print("Successfully saved and loaded pickle")
     tic.toc()
     pyvsim.System.plot(temp)
-    print
+    print()
     
     tic.tic()
     pyvsim.System.save(assembly, "./test.dat", mode="json") # Human-readable, very slow
     ambient = pyvsim.System.load("./test.dat")
-    print "Successfully saved and loaded json"
+    print("Successfully saved and loaded json")
     tic.toc()
     
     # Loaded scenarios can be manipulated exactly the same way as scenarios

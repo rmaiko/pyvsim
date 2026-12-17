@@ -28,9 +28,9 @@ refraction, etc)
 from __future__ import division
 import numpy as np
 import copy
-import Utils
-import Library
-import Core
+from . import Utils
+from . import Library
+from . import Core
 # import weakref
 
 # Global constants
@@ -472,6 +472,10 @@ class Assembly(Component):
             answer += (item == other)
             
         return answer
+
+    # Python 3 drops the default hash when __eq__ is defined; keep the
+    # identity hash Python 2 gave
+    __hash__ = object.__hash__
     
     def __neq__(self, other):
         """
@@ -2197,10 +2201,10 @@ if __name__=="__main__":
     """
     Code for unit testing basic functionality of classes in the Core module
     """
-    print ""
-    print "*********************************************************************"
-    print "**********       pyvsim primitives module unit test      ************"
-    print "*********************************************************************"
+    print("")
+    print("*********************************************************************")
+    print("**********       pyvsim primitives module unit test      ************")
+    print("*********************************************************************")
     #=====================================
     # Simplified geometry creation - cube
     #=====================================
@@ -2230,19 +2234,19 @@ if __name__=="__main__":
         edgenormals.append(norm)
     edgenormals = np.array(edgenormals)
     
-    print "*******  Creation of the part and an assembly containing it  ********"
+    print("*******  Creation of the part and an assembly containing it  ********")
     part                = Part()
     part.points         = np.array(points)
     part.connectivity   = np.array(conn)
     assembly            = Assembly()
     assembly += part
-    print "Successfully created a project tree"
-    print part.name
-    print assembly.name
+    print("Successfully created a project tree")
+    print(part.name)
+    print(assembly.name)
     #
     # Test refraction coefficient
     #
-    print "************     Index of refraction calculation   ******************"
+    print("************     Index of refraction calculation   ******************")
     part.refractiveIndexConstant    = 1
     assert Utils.aeq(part.refractiveIndex(532e-9), 1)
     sellmeierCoeffs      = np.array([[1.03961212, 0.00600069867],
@@ -2254,7 +2258,7 @@ if __name__=="__main__":
     assert Utils.aeq(part.refractiveIndex(486e-9), 1.52238, 1e-3)
     assert Utils.aeq(part.refractiveIndex(np.ones(10)*532e-9),
                      np.ones(10)*1.51947, 1e-3)    
-    print "************              Intersection test        ******************"
+    print("************              Intersection test        ******************")
     #         hit            miss                hit                  miss
     p0 = [[0.5,0.5,-1],  [1.5,1.5,-1],  [0.999999,2 ,0.999999],[-1,-1e-6,-1e-6]]
     p1 = [[0.5,0.5, 2],  [1.5,1.5, 2],  [1       ,-1,1       ],[ 2,    0,    0]]
@@ -2282,19 +2286,19 @@ if __name__=="__main__":
     assert Utils.aeq(coords,coords2)
     assert Utils.aeq(inds,inds2)
     
-    print "*************    Intersection performance test     ******************"
+    print("*************    Intersection performance test     ******************")
     p0 = np.tile(p0, (repetitions,1))
     p1 = np.tile(p1, (repetitions,1))
     t0 = np.tile(t0, repetitions)
     
-    print "Intersections with line using the method from Core.Part"
+    print("Intersections with line using the method from Core.Part")
     _ = part.bounds # This forces the pre-calcs for raytracing (optional)
     tic.tic()
     [t, coords, inds, norms, refs] = part.intersections(p0, p1, GLOBAL_TOL)
     tic.toc(cases*triangles*repetitions)
     assert sum((t > t0))
     
-    print "Intersections with line using the method from Core.Assembly"
+    print("Intersections with line using the method from Core.Assembly")
     tic.tic()
     [t2, coords2, inds2, norms2, refs2] = assembly.intersections(p0, p1, 
                                                                  GLOBAL_TOL)
@@ -2303,7 +2307,7 @@ if __name__=="__main__":
     assert Utils.aeq(coords,coords2)
     assert Utils.aeq(inds,inds2)
     
-    print "Intersections with line using the method after random rotation"
+    print("Intersections with line using the method after random rotation")
     angle  = np.random.rand()
     axis   = np.array([1,1,1]) / np.linalg.norm(np.array([1,1,1]))
     pivot  = assembly.origin
@@ -2315,12 +2319,12 @@ if __name__=="__main__":
     [t, coords, inds, norms, refs] = assembly.intersections(p0, p1, GLOBAL_TOL)
     tic.toc(cases*triangles*repetitions)
     assert Utils.aeq(t, t2)
-    print "Reference result from pyVSim v.0 - 71500 polygon intersection/s"
+    print("Reference result from pyVSim v.0 - 71500 polygon intersection/s")
 
     #=============================
     # Testing the provided normals
     #=============================
-    print "************    Normal vector calculation test     ******************"
+    print("************    Normal vector calculation test     ******************")
     assembly.rotate(-angle, axis,pivot)
     p0 = [[0.5,0.5,-1.],  [0.5,0.5,0.5],  [-1,0.5,0.5],  [.5,0.5,0.5]]
     p1 = [[0.5,0.5,0.5],  [0.5,0.5,1.5],  [.5,0.5,0.5],  [2.,0.5,0.5]]
@@ -2341,34 +2345,34 @@ if __name__=="__main__":
     #================================
     # Testing of the ray bundle class
     #================================
-    print "************         Basic ray tracing test        ******************"
+    print("************         Basic ray tracing test        ******************")
     part.terminalOnFOVCalculation   = False
     part.terminalAlways             = False
     part.reflectAlways              = False
     part.lightSource                = False
-    print "Items:"
-    print assembly
+    print("Items:")
+    print(assembly)
     
     bundle = RayBundle()
     bundle.translate(np.array([0.5,0.5,0.5]))
     bundle.append(np.array([[1,0,0],[0,1,0],[0,0,1]]))
     assembly += bundle
     
-    print "Tracing ray bundle"
-    print "Pre allocated steps : ", bundle.preAllocatedSteps
-    print "Step ray trace      : ", bundle.stepRayTrace
+    print("Tracing ray bundle")
+    print("Pre allocated steps : ", bundle.preAllocatedSteps)
+    print("Step ray trace      : ", bundle.stepRayTrace)
     tic.tic()
     bundle.trace(RayBundle.TRACING_LASER_REFLECTION)
     tic.toc()
-    print "Ray lengths         : ", bundle.rayLength
-    print "Number of steps     : ", bundle.steps
+    print("Ray lengths         : ", bundle.rayLength)
+    print("Number of steps     : ", bundle.steps)
 #    print bundle.rayPaths[-1]
     
     bundle.preAllocatedSteps          = 10
     bundle.stepRayTrace               = 5
-    print "Tracing ray bundle"
-    print "Pre allocated steps : ", bundle.preAllocatedSteps
-    print "Step ray trace      : ", bundle.stepRayTrace
+    print("Tracing ray bundle")
+    print("Pre allocated steps : ", bundle.preAllocatedSteps)
+    print("Step ray trace      : ", bundle.stepRayTrace)
     
 #    print bundle.startingPoints
 #    print bundle.initialVectors
@@ -2378,11 +2382,11 @@ if __name__=="__main__":
     tic.tic()
     bundle.trace()
     tic.toc()
-    print "Ray lengths         : ", bundle.rayLength
-    print "Number of steps     : ", bundle.steps
+    print("Ray lengths         : ", bundle.rayLength)
+    print("Number of steps     : ", bundle.steps)
 #    print bundle.rayPaths[-1] 
     
-    print "************  Testing geometrical operations       ******************"
+    print("************  Testing geometrical operations       ******************")
     theorypoints = np.array([[0,-1,-1],
                              [0,+1,-1],
                              [0,+1,+1],
@@ -2396,11 +2400,11 @@ if __name__=="__main__":
     assert Utils.aeq(coords[0], np.zeros(3))
     assert Utils.aeq(coords[1], m.parametricToPhysical(np.array([1,1])))
     assert Utils.aeq(coords[2], m.parametricToPhysical(np.array([-1,-1])))
-    print m.points
-    print theorypoints
+    print(m.points)
+    print(theorypoints)
     assert Utils.aeq(m.points, theorypoints)
     
-    print "testing translation"
+    print("testing translation")
     m.translate(np.array([0,1,1])*0.5)
     
     theorypoints = np.array([[0,-0,-0],
@@ -2409,7 +2413,7 @@ if __name__=="__main__":
                              [0,-0,+2]])*0.5
     assert Utils.aeq(m.points, theorypoints)
     
-    print "testing rotation aroung axis passing through origin"
+    print("testing rotation aroung axis passing through origin")
     m.translate(np.array([0,-1,-1])*0.5)
     m.rotate(np.pi/2,np.array([1,0,0]))
 
@@ -2439,7 +2443,7 @@ if __name__=="__main__":
     assert Utils.aeq(m.x, np.array([0,0,-1]))  
     m.rotate(-np.pi/2,np.array([0,1,0]))
     
-    print "testing the align to axis function"
+    print("testing the align to axis function")
     m.alignTo(np.array([1,0,0]),np.array([0,1,0]))
     theorypoints = np.array([[0,-1,-1],
                              [0,+1,-1],
@@ -2461,7 +2465,7 @@ if __name__=="__main__":
                              [0,-1,+1]])*0.5
     assert Utils.aeq(m.points, theorypoints)                                
 
-    print "testing rotation by axis off-origin"
+    print("testing rotation by axis off-origin")
     m.rotate(np.pi,np.array([1,0,0]),np.array([0,1,1])*0.5)
     theorypoints = np.array([[0,+1.5,+1.5],
                              [0,+0.5,+1.5],
@@ -2469,4 +2473,4 @@ if __name__=="__main__":
                              [0,+1.5,+0.5]])
     assert Utils.aeq(m.points, theorypoints)     
     
-    print "************               END OF TESTS            ******************"
+    print("************               END OF TESTS            ******************")

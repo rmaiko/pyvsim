@@ -28,12 +28,12 @@ deregistration is done automatically in the future.
     See the License for the specific language governing permissions and
     limitations under the License.
 """
-import Core
-import Primitives
-import Toolbox
-import Utils
-import System
-import Library
+from . import Core
+from . import Primitives
+from . import Toolbox
+from . import Utils
+from . import System
+from . import Library
 
 # class Pyvsim(object):
 #     def __init__(self):

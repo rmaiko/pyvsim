@@ -51,8 +51,8 @@ def xupadir(inpath, outpath, forbidden = [], package = None):
     sys.path.insert(0, os.path.abspath(inpath))
     files = os.listdir(inpath)
     for filename in files:
-        if re.match(".*\.py$", filename) is not None:
-            print "Generating ", filename
+        if re.match(".*\\.py$", filename) is not None:
+            print("Generating ", filename)
             chupatudo(inpath + "/" + filename, outpath, package)
                     
         if os.path.isdir(inpath + "/" + filename):
@@ -222,9 +222,9 @@ def chupatudo(filename, outpath, package = None):
     filename : str
         The absolute path to the
     """
-    module_name = re.search("(.*)(\.py)", 
+    module_name = re.search("(.*)(\\.py)", 
                             os.path.split(filename)[1]).group(1)
-    print module_name
+    print(module_name)
     
     f = open(filename, "r")
     indent = None
@@ -232,27 +232,27 @@ def chupatudo(filename, outpath, package = None):
     module = module_file(package, module_name, outpath)
     
     for line in f:
-        if re.match("\s*class .*",line) is not None:
+        if re.match("\\s*class .*",line) is not None:
             level = len(re.split("c+", line)[0])
             if level > 0:
                 if indent is None:
                     indent = level
                 level = level / indent
-            name  = re.search("(class )(.*)(\()", line).group(2)
+            name  = re.search("(class )(.*)(\\()", line).group(2)
             if level == 0:
                 module.addthing(name)
                 classfile = class_file(package+"."+module_name, name, outpath)
                 classfile.flush()
-            print 4*level*" " + name,level
+            print(4*level*" " + name,level)
             
-        if re.match("\s*def .*",line) is not None:
+        if re.match("\\s*def .*",line) is not None:
             level = len(re.split("d+", line)[0])
             if level > 0:
                 if indent is None:
                     indent = level
                 level = level / indent
-            name  = re.search("(def )(.*)(\()", line).group(2)
-            print 4*level*" " + name, level
+            name  = re.search("(def )(.*)(\\()", line).group(2)
+            print(4*level*" " + name, level)
             if level == 0:
                 module.addthing(name)
                 classfile = func_file(package+"."+module_name, name, outpath)

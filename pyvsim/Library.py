@@ -27,7 +27,7 @@ classes, they must be extended.
     limitations under the License.
 """
 import numpy as np
-import Core
+from . import Core
 
 class Material(Core.PyvsimDatabasable):
     def __init__(self):

@@ -3,7 +3,7 @@
 This guide builds a complete virtual PIV experiment with a laser, a mirror,
 a particle target and a camera, then renders the image the camera records.
 It is the scenario in `pyvsim/Toolbox.py`'s `__main__` block, cut down to the
-essentials. Run that block (`cd pyvsim && python Toolbox.py`) to see it working.
+essentials. Run that block (`python -m pyvsim.Toolbox` from the repository root) to see it working.
 
 Units are SI throughout: metres, radians, joules, and wavelengths in metres
 (`532e-9`).
@@ -124,7 +124,7 @@ energy = seed.scatteredEnergy(lineofsight=lineofsight, lightvector=light,
                               solidangle=solidangle, wavelength=532e-9)
 c.sensor.recordParticles(uv, energy, 532e-9, np.abs(imdim))
 
-c.sensor.save("frame.tif")   # needs GDAL
+c.sensor.save("frame.tif")   # 16-bit TIFF
 c.sensor.display("jet")
 ```
 

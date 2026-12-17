@@ -41,8 +41,8 @@ def average_square_scattering_angle(
     The calulation uses the following formula:
     
     .. math:
-    \left< \theta^2\right> = \int_{-\pi}^{+\pi} \int_{0}^{2\pi}  
-        P \left( \theta \right ) \theta^2 sin(\theta) d\varphi d\theta 
+    \\left< \theta^2\right> = \\int_{-\\pi}^{+\\pi} \\int_{0}^{2\\pi}  
+        P \\left( \theta \right ) \theta^2 sin(\theta) d\varphi d\theta 
         
     Which is the integral over the sphere of the scattering angle. 
     Unpolarized light is assumed, so that the phase function depends only
@@ -67,8 +67,8 @@ def asymmetry_parameter(
     The following formula is used:
     
     .. math:
-    g = \int_{-\pi}^{+\pi} \int_{0}^{2\pi}  
-        P \left( \theta \right ) cos(\theta) sin(\theta) d\varphi d\theta 
+    g = \\int_{-\\pi}^{+\\pi} \\int_{0}^{2\\pi}  
+        P \\left( \theta \right ) cos(\theta) sin(\theta) d\varphi d\theta 
          
     Unpolarized light is assumed, so that the phase function depends only
     on $\theta$.    
@@ -94,7 +94,7 @@ def integral_over_sphere(theta  : np.ndarray,
     The following formulation is used:
     
     .. math:
-    \int_{-\pi}^{+\pi} \int_{0}^{2\pi}  
+    \\int_{-\\pi}^{+\\pi} \\int_{0}^{2\\pi}  
         F(\theta) sin(\theta) d\varphi d\theta  
     
     :param theta: numpy.array (M) 
@@ -110,7 +110,7 @@ def integral_over_sphere(theta  : np.ndarray,
     if len(f.shape) < 2:
         f = np.reshape(f,(1,-1))
         
-    return (np.trapz(np.einsum("ij,j->ij", f, np.sin(theta)), 
+    return (np.trapezoid(np.einsum("ij,j->ij", f, np.sin(theta)), 
                      theta,
                      axis = 1) * 
             2*np.pi)
@@ -136,7 +136,7 @@ def Tau(pi, costheta):
     Returns
     -------
     tau : numpy.array (n)
-        An array containing the values of the \Theta function    
+        An array containing the values of the \\Theta function    
     """
     tau     = np.empty_like(pi)
     n       = np.arange(len(pi))+1
@@ -206,7 +206,7 @@ def Pi(nmax, costheta):
         The number of coefficients to be calculated
         
     costheta: np.array (N)
-        The angles (in radians) to be used as input to the \Pi function
+        The angles (in radians) to be used as input to the \\Pi function
         
     Returns
     -------
@@ -288,11 +288,11 @@ def phase_function_normalize(
     its integral over a sphere:
     
     .. math:
-        f = \int_{-\pi}^{+\pi} \int_{0}^{2\pi}  
+        f = \\int_{-\\pi}^{+\\pi} \\int_{0}^{2\\pi}  
                 F(\theta) sin(\theta) d\varphi d\theta
                 
     .. math:            
-        \overline{F} = F / f
+        \\overline{F} = F / f
     
     :param theta: numpy.array (M)
         List of angles
@@ -391,7 +391,7 @@ def mie_abcd(m,
     #
     # Parameter calculation
     # 
-    nmax        = np.around(2 + np.max(x) + 4*(np.max(x)**(1/3)))
+    nmax        = int(np.around(2 + np.max(x) + 4*(np.max(x)**(1/3))))
     n           = np.arange(1,nmax+1)
     z           = m*x
     mu1         = mu_sphere / mu_medium
@@ -424,9 +424,9 @@ def mie_abcd(m,
     #
     
     # Calculating f(n-1,x) f_(N-1)_X
-    j_N1_X  = np.empty_like(j_N_X, dtype = np.complex)
-    j_N1_MX = np.empty_like(j_N_X, dtype = np.complex)
-    y_N1_X  = np.empty_like(j_N_X, dtype = np.complex)
+    j_N1_X  = np.empty_like(j_N_X, dtype = complex)
+    j_N1_MX = np.empty_like(j_N_X, dtype = complex)
+    y_N1_X  = np.empty_like(j_N_X, dtype = complex)
     
     j_N1_X[:,1:]  = j_N_X[:,:-1]
     j_N1_MX[:,1:] = j_N_MX[:,:-1]
@@ -519,7 +519,7 @@ def mie_characteristics(
     
     for (i, ctheta) in enumerate(cos_theta):
         pigen        = Pi(n_max, ctheta)
-        pitemp       = np.fromiter(pigen, dtype = np.float, count = n_max)
+        pitemp       = np.fromiter(pigen, dtype = float, count = n_max)
         tautemp      = Tau(pitemp, ctheta)
         pi[i,:,:]    = np.tile(pitemp,  (n_diams, 1))
         tau[i,:,:]   = np.tile(tautemp, (n_diams, 1))
@@ -611,8 +611,8 @@ def mie_characteristics_distribution(
     if (len(diameters) % CHUNK != 0):
         n_iters += 1
     
-    S_1 = np.zeros_like(theta, dtype = np.complex)
-    S_2 = np.zeros_like(theta, dtype = np.complex)
+    S_1 = np.zeros_like(theta, dtype = complex)
+    S_2 = np.zeros_like(theta, dtype = complex)
     P11 = np.zeros_like(theta)
     sigma_s = 0
     sigma_a = 0
@@ -696,7 +696,7 @@ if __name__ == "__main__":
     #
     # Just comment out this area
     apertureAngle = 0
-    kernel = np.ones(apertureAngle*len(theta)/180)
+    kernel = np.ones(int(apertureAngle*len(theta)/180))
     kernel = kernel / len(kernel)
     print( "Kernel is %d elements long" % len(kernel))
     

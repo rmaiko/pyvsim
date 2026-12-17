@@ -27,14 +27,14 @@ This module packs models for equipment usually employed in PIV measurements.
 from __future__ import division
 import numpy as np
 import matplotlib.pyplot as plt 
-import Utils
-import Primitives
-import MieUtils
+from . import Utils
+from . import Primitives
+from . import MieUtils
 from scipy.special import erf, gammainc
 from scipy.interpolate import RectBivariateSpline, interp1d
 import warnings
-import gdal
-import Core
+from PIL import Image
+from . import Core
 
 MEMSIZE     = 1e6
 MEM_SAFETY  = 8
@@ -196,24 +196,11 @@ class Sensor(Primitives.Plane):
             The file name and path (including the extension)
         """
         data = self.readSensor().astype(np.uint16)
-        dr = gdal.GetDriverByName("GTiff")
-        outDs = dr.Create(filename, 
-                          int(self.resolution[1]), 
-                          int(self.resolution[0]), 
-                          1, 
-                          gdal.GDT_Int16) 
-        outBand = outDs.GetRasterBand(1)
-        outBand.WriteArray(data)
-        outBand.FlushCache()
-        outBand.SetNoDataValue(-99)
-        # This seems to be the wonderful way of gdal to close files, sorry
-        dr      = None
-        outDs   = None
-        outBand = None
+        Image.fromarray(data).save(filename)
     
     def parametricToSensor(self, param_coords):
         """
-        From the parametric coordinates :math:`\\\overline{U,V}`,
+        From the parametric coordinates :math:`\\\\overline{U,V}`,
         which range is :math:`[-1..1]`, calculates the sensor coordinates in
         meters, so the algorithm is basically multiplying by the sensor size.
         
@@ -235,7 +222,7 @@ class Sensor(Primitives.Plane):
         """
         Transform sensor coordinates :math:`(U,V)` in meters to parametric 
         coordinates,
-        :math:`(\\\overline{U},\\\overline{V})`.
+        :math:`(\\\\overline{U},\\\\overline{V})`.
 
         
         Parameters
@@ -497,8 +484,9 @@ class Sensor(Primitives.Plane):
         level = (0.5*((gX1-gX0)*(gY1-gY0))* 
                  totalPhotons * self.quantumEfficiency / self.gain)
 
-        for (n, (ax,ay)) in enumerate(anchor):
-            self.rawData[ax:ax+masksize[0],ay:ay+masksize[1]] += level[n]
+        mX, mY = int(masksize[0]), int(masksize[1])
+        for (n, (ax,ay)) in enumerate(anchor.astype(int)):
+            self.rawData[ax:ax+mX,ay:ay+mY] += level[n]
 
     def recordParticles(self,
                         coords,
@@ -554,7 +542,7 @@ class Sensor(Primitives.Plane):
                 energy = energy[smallparticles]     
                       
                 
-        print "There are %i particles to be recorded" % np.size(coords,0)
+        print("There are %i particles to be recorded" % np.size(coords,0))
                 
         meanDiameter = np.mean(diameter)
         meanDiameter = meanDiameter     / np.mean(self.pixelSize)
@@ -564,7 +552,7 @@ class Sensor(Primitives.Plane):
         nparts       = np.size(coords,0)
         
         if stepMax < nparts and np.std(diameter) > STD_PARAM*np.mean(diameter):
-            print "Sorting"
+            print("Sorting")
             indexes = np.argsort(diameter)
             coords  = coords[indexes]
         else:
@@ -588,7 +576,7 @@ class Sensor(Primitives.Plane):
             diameter = diameter * np.ones(nparts)
         
         if stepMax < nparts:  
-            print "Recording partials in steps of %i" % stepMax             
+            print("Recording partials in steps of %i" % stepMax)
             k = 0
             nrec = 0
             
@@ -605,9 +593,9 @@ class Sensor(Primitives.Plane):
                                   wavelength [k*stepMax:], 
                                   diameter   [k*stepMax:])
             nrec += np.size(coords[k*stepMax:],0)
-            print "Recorded %i particles in %i steps" % (nrec, k+1)
+            print("Recorded %i particles in %i steps" % (nrec, k+1))
         else:
-            print "Recording total"
+            print("Recording total")
             self._recordParticles(coords, energy, wavelength, diameter)
 
 class Lens(Primitives.Part, Core.PyvsimDatabasable):
@@ -732,7 +720,6 @@ class Lens(Primitives.Part, Core.PyvsimDatabasable):
         lens work.
         """
         plt.figure(facecolor = [1,1,1])
-        plt.hold(True)
         plt.axis("equal")
         plt.grid(True, which = "both", axis = "both")
         plt.title("Notable planes position, reference - lens flange")
@@ -1101,7 +1088,7 @@ class Camera(Primitives.Assembly):
         map on the camera sensor.
         
         In order to optimize calculation speed, a lot of memory is used, but 
-        the method seems to run smoothly up to :math:`2\cdot10^6` points in 
+        the method seems to run smoothly up to :math:`2\\cdot10^6` points in 
         a :math:`5 \\times 5` mapping (2GB of available RAM) 
         
         The number of elements in the bottleneck matrix is:
@@ -1383,7 +1370,7 @@ class Camera(Primitives.Assembly):
         
         The procedure is capable of estimating the focusing region by using a
         hybrid ray tracing procedure. This is needed because the conjugation
-        equation ( :math:`f^{-1} = p^{-1} + {p^{\prime}}^{-1}` ) is not
+        equation ( :math:`f^{-1} = p^{-1} + {p^{\\prime}}^{-1}` ) is not
         capable of representing the cases where there is a refraction between
         the measurement area and the camera.
         
@@ -1718,8 +1705,8 @@ class Camera(Primitives.Assembly):
                         [ 1  ,   0,  0]])
 
         if centeronly:
-            rangei = [np.round(np.size(self.mapping,0)/2)]
-            rangej = [np.round(np.size(self.mapping,1)/2)]
+            rangei = [int(np.round(np.size(self.mapping,0)/2))]
+            rangej = [int(np.round(np.size(self.mapping,1)/2))]
         else:
             rangei = range(np.size(self.mapping,0))
             rangej = range(np.size(self.mapping,1))
@@ -1818,7 +1805,7 @@ class Seeding(Primitives.Assembly):
         v2 = self.volume.points[3] - self.volume.points[0]
         v3 = self.volume.points[4] - self.volume.points[0] 
         volume = np.linalg.norm(np.dot(v1,np.cross(v2,v3)))
-        npts   = volume * self.density
+        npts   = int(volume * self.density)
         pts    = np.random.rand(npts,3)
         pts    = o + (np.einsum("i,j->ij",pts[:,0],v1) +   
                       np.einsum("i,j->ij",pts[:,1],v2) +
@@ -1848,7 +1835,7 @@ class Seeding(Primitives.Assembly):
 #         plt.plot(scatterangle)
 #         plt.show()
         
-        print "Diameter range ", np.min(self.diameters), np.max(self.diameters)
+        print("Diameter range ", np.min(self.diameters), np.max(self.diameters))
         if np.min(self.diameters) != np.max(self.diameters):
             diams  = np.linspace(np.min(self.diameters),
                                  np.max(self.diameters),
@@ -1857,7 +1844,7 @@ class Seeding(Primitives.Assembly):
             diams = np.array([np.min(self.diameters), 
                               np.max(self.diameters)+1e-6])
             
-        print "Angle range ", np.min(scatterangle), np.max(scatterangle)
+        print("Angle range ", np.min(scatterangle), np.max(scatterangle))
 #         plt.plot(scatterangle)
 #         plt.show()
         if np.min(scatterangle) != np.max(scatterangle):
@@ -2272,7 +2259,7 @@ class Laser(Primitives.Assembly):
         tic = Utils.Tictoc()
         
         for length, step in self.safetyTracingStrategy:
-            print "Tracing up to length %f with step %f" % (length, step)
+            print("Tracing up to length %f with step %f" % (length, step))
             bundle.maximumRayTrace  = length
             bundle.stepRayTrace     = step
             tic.tic()
@@ -2352,9 +2339,9 @@ class Laser(Primitives.Assembly):
             
     
 if __name__=='__main__':
-    import System
+    from . import System
     import copy
-    import Library
+    from . import Library
     tic = Utils.Tictoc()
     
     c                               = Camera()
@@ -2430,28 +2417,28 @@ if __name__=='__main__':
 
     npts = np.size(seed.points,0)
     
-    print "Laser sheet tracing"
+    print("Laser sheet tracing")
     tic.tic()
     l.trace()
     tic.toc() 
     
-    print "Laser sheet safety tracing"
+    print("Laser sheet safety tracing")
     tic.tic()
     l.traceReflections()
     tic.toc()     
 
-    print "\nCamera parameter determination"
+    print("\nCamera parameter determination")
     tic.tic()
     c.initialize()
     tic.toc()
     
-    print c.virtualApertureArea / (np.pi*(0.05/c.lens.aperture)**2)   
+    print(c.virtualApertureArea / (np.pi*(0.05/c.lens.aperture)**2))
     
     """Calculate the position of each point in the sensor"""
     (uv, w, duvw, lineofsight, imdim, sldangle) = c.mapPoints(seed.points)
     
     """Calculate the incoming light"""
-    print "\nIllumination phase"
+    print("\nIllumination phase")
     tic.tic()
     lightvector = l.illuminate(seed.points)
     tic.toc(np.size(seed.points,0))
@@ -2472,7 +2459,7 @@ if __name__=='__main__':
                              np.abs(imdim))
     tic.toc(npts)
     
-    print "\nSaving image"
+    print("\nSaving image")
     tic.tic()
     c.sensor.save("test01.tif")
     tic.toc()

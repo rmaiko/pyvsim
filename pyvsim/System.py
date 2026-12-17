@@ -31,17 +31,17 @@ import threading
 import numpy as np
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection, Line3DCollection
 import matplotlib.pyplot as plt
-import Core
+from . import Core
 import json
 import re
-import cPickle
+import pickle
 import weakref
 try:
     import vtk
     VTK_PRESENT = True
 except ImportError:
     VTK_PRESENT = False
-    print "VTK not found"
+    print("VTK not found")
     
 VERSION = "1.0"
 
@@ -114,12 +114,12 @@ def load(filename, mode = None):
     ValueError
         If decoding was not possible
     """       
-    f = open(filename,'r')
+    f = open(filename,'rb')
     try:
-        rawdata = cPickle.load(f)
+        rawdata = pickle.load(f, encoding="latin1")  # latin1: reads Python 2 pickles
         return rawdata
-    except cPickle.UnpicklingError:
-        print "Could not decode pickle, trying JSON"
+    except pickle.UnpicklingError:
+        print("Could not decode pickle, trying JSON")
     finally:
         f.close()
         
@@ -154,7 +154,7 @@ def Plotter(mode="vtk"):
         if VTK_PRESENT:
             return VTKPlotter()
         else:
-            print "Could not import VTK, returning a Matplotlib plotter"
+            print("Could not import VTK, returning a Matplotlib plotter")
             return PythonPlotter()
     elif mode == "mpl":
         return PythonPlotter()
@@ -277,7 +277,7 @@ class VTKPlotter(Visitor):
                 carray.SetName("Colors")
                 color = (obj.color*255).astype(int)
                 for c in color:
-                    carray.InsertNextTupleValue(c)
+                    carray.InsertNextTypedTuple(c)
                 me.GetCellData().SetScalars(carray)
 
         if obj.opacity is not None:
@@ -396,10 +396,10 @@ class PythonPlotter(Visitor):
     def __init__(self):
         Visitor.__init__(self)
         self.fig = plt.figure()
-        self.fig.canvas.set_window_title('PyVSim Visualization window ' + 
+        self.fig.canvas.manager.set_window_title('PyVSim Visualization window ' + 
                                          'ver. ' + VERSION + 
                                           ' - powered by Matplotlib') 
-        self.ax  = self.fig.gca(projection='3d')
+        self.ax  = self.fig.add_subplot(projection='3d')
         
     def visit(self, obj):  
         """
@@ -454,7 +454,6 @@ class PythonPlotter(Visitor):
         Adds a collection to the current axes to draw a surface
         """
         for n in range(np.size(obj.connectivity,0)):
-            col = Poly3DCollection([obj.points[obj.connectivity]])
             col = Poly3DCollection([obj.points[obj.connectivity[n]]])
             
             if obj.color is None: 
@@ -484,7 +483,7 @@ class PythonPlotter(Visitor):
 
 class Saver(Visitor):
     """
-    This is the standard PyVSim saving routine, using python cPickle. The
+    This is the standard PyVSim saving routine, using python pickle. The
     performance is quite good and does not require complicated parsing and
     conversion of the tree. However, the result is not human readable.
     
@@ -503,11 +502,11 @@ class Saver(Visitor):
     def dump(self, name = None):
         if self.mode == Saver.PICKLE:
             if name is None:
-                cPickle.dumps(self.topickle)
+                pickle.dumps(self.topickle)
             else:
-                f = open(name,'w')
+                f = open(name,'wb')
                 try:
-                    cPickle.dump(self.topickle, f)
+                    pickle.dump(self.topickle, f)
                 finally:
                     f.close()
                     
@@ -554,7 +553,6 @@ class pyvsimJSONEncoder(json.JSONEncoder):
                                   sort_keys         = sort_keys,
                                   indent            = indent, 
                                   separators        = None, 
-                                  encoding          = 'utf-8', 
                                   default           = None)
         self.serializedObjects  = {}
         
@@ -581,7 +579,7 @@ class pyvsimJSONEncoder(json.JSONEncoder):
                 temp["data"]        = obj.tolist()
                 return temp
             
-            if self.serializedObjects.has_key(id(obj)):
+            if id(obj) in self.serializedObjects:
                 temp["object_dict"] = None
             else: 
                 try:   
@@ -625,13 +623,13 @@ class pyvsimJSONDecoder(json.JSONDecoder):
             isinstance(obj, np.ndarray)):
             return obj
                         
-        if obj.has_key("object_type"):
-            if not self.cornFlakes.has_key(obj["object_id"]):
-                if obj.has_key("dtype"):
+        if "object_type" in obj:
+            if obj["object_id"] not in self.cornFlakes:
+                if "dtype" in obj:
                     obj["data"] = self.treatArray(obj)
                     myobject = obj["data"]
                 else:
-                    p           = re.split("[\.\']",obj["object_module"])
+                    p           = re.split("[\\.\']",obj["object_module"])
                     pkg         = __import__(p[0])
                     mod         = getattr(pkg,p[1])
                     myobject    = getattr(mod,obj["object_type"])()
@@ -656,7 +654,7 @@ class pyvsimJSONDecoder(json.JSONDecoder):
         example in the list of ray tracing intersections). 
         """
         if obj["dtype"] == "object":
-            obj["data"] = np.array(obj["data"])
+            obj["data"] = np.array(obj["data"], dtype=object)
             iterator    = np.nditer(obj["data"],
                                     flags=['refs_ok','multi_index'])
             

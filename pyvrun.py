@@ -86,18 +86,18 @@ def popelements(key, dictionary):
             * filename, **iif** type = "STL", is the name of the STL file to be
              read
     """
-    print "Parsing ", key
+    print("Parsing ", key)
     
     if dictionary["type"] == "Assembly":
         blob      = pyvsim.Primitives.Assembly()
         for name, value in dictionary.items():
             if name != "type":
-                print "Recursive call to ", name
+                print("Recursive call to ", name)
                 blob += popelements(name, value)
                 
     elif dictionary["type"] == "STL":
         blob      = pyvsim.Utils.readSTL(dictionary["filename"])
-        print "Read ", dictionary["filename"]," ", blob, "\n\n"
+        print("Read ", dictionary["filename"]," ", blob, "\n\n")
         del dictionary["filename"]
         configelement(blob, dictionary)
         
@@ -138,7 +138,7 @@ def configelement(blob, configs):
             # meaningful results in case the blob is not found
             try:
                 # Trick to dig into complex paths (e.g. Camera.lens.aperture)
-                path = re.split("\.", key)
+                path = re.split("\\.", key)
                 configurable_n = blob
                 for stuck in path:
                     configurable_n_1    = configurable_n
@@ -148,7 +148,7 @@ def configelement(blob, configs):
                 # We can't set a field directly, so we must remember who is the
                 # parent
             except AttributeError as e:
-                print "The attribute ", key, " was not found in ", blob
+                print("The attribute ", key, " was not found in ", blob)
                 raise e
             
             # Execute function or set attribute
@@ -158,7 +158,7 @@ def configelement(blob, configs):
                 else:
                     configurable_n(item)
             else:
-                print "Setting ", key, " at ", configurable_n_1, " to ", item
+                print("Setting ", key, " at ", configurable_n_1, " to ", item)
                 setattr(configurable_n_1, path[-1], item)
                 
 if __name__ == "__main__":

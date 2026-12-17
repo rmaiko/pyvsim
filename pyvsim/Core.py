@@ -28,7 +28,7 @@ the program to define standard behaviors such as:
     See the License for the specific language governing permissions and
     limitations under the License.
 """
-import Utils
+from . import Utils
 
 class PyvsimObject(object):
     """
@@ -127,7 +127,7 @@ class PyvsimDatabasable(PyvsimObject):
         Gets the corresponding database facade (according to the config file),
         then initializes.
         """
-        pkg         = __import__("DBFacade")
+        from . import DBFacade as pkg
         #mod         = getattr(pkg,"DBFacade")
         self._db    = getattr(pkg,
               PyvsimDatabasable.DB_OBJ)(dburl    = PyvsimDatabasable.DB_URL, 
