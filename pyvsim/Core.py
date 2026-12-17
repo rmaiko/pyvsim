@@ -28,7 +28,11 @@ the program to define standard behaviors such as:
     See the License for the specific language governing permissions and
     limitations under the License.
 """
-from . import Utils
+import json
+import os
+import numpy as np
+
+LIBRARY_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library")
 
 class PyvsimObject(object):
     """
@@ -98,113 +102,104 @@ class PyvsimObject(object):
     
 class PyvsimDatabasable(PyvsimObject):
     """
-    This class provides another serialization method for some objects  - in a
-    database.
+    This class provides another serialization method for some objects: a
+    library of named parameter sets, stored as JSON files in the
+    ``pyvsim/library`` folder (one file per category, named after
+    ``dbName``, e.g. ``glass.json``).
     """
-#    DB_OBJ  = Utils.readConfig("Database","databaseType")
-#    DB_URL  = Utils.readConfig("Database","databaseAddress")
-#    DB_USER = Utils.readConfig("Database","databaseUsername")
-#    DB_PASS = Utils.readConfig("Database","databasePassword")
-
     def __init__(self):
+        #: Names of the attributes stored in the library
         self.dbParameters       = None
+        #: Library category, which is also the file name (without .json)
         self.dbName             = None
         self.name               = None
-        self._db                = None
-        self.transientFields.extend(["_db"])
-        
-    @property
-    def db(self):
-        """
-        Returns the database object where libraries of parameters are stored.
-        """
-        if self._db is None:
-            self._initializeDB()
-        return self._db
-                         
-    def _initializeDB(self):
-        """
-        Gets the corresponding database facade (according to the config file),
-        then initializes.
-        """
-        from . import DBFacade as pkg
-        #mod         = getattr(pkg,"DBFacade")
-        self._db    = getattr(pkg,
-              PyvsimDatabasable.DB_OBJ)(dburl    = PyvsimDatabasable.DB_URL, 
-                                        dbName   = self.dbName, 
-                                        username = PyvsimDatabasable.DB_USER, 
-                                        password = PyvsimDatabasable.DB_PASS)
-        
-        
-        
+
+    def _libraryFile(self):
+        return os.path.join(LIBRARY_DIR, self.dbName + ".json")
+
+    def _readLibrary(self):
+        try:
+            with open(self._libraryFile()) as f:
+                return json.load(f)
+        except FileNotFoundError:
+            return {}
+
     def fetchFromDB(self, name):
         """
-        Redefines the current object with data received from the database in 
-        the form of a dictionary.
-        
+        Redefines the current object with the parameters stored in the
+        library under the given name.
+
         Parameters
         ----------
-        dbdict : dict
-            A dict received from the database and decodable by 
-            pyvsimJSONDecoder. The dict must have all the fields defined in
-            self.dbParameters
-            
+        name : str
+            The library entry, as listed by listDB
+
         Raises
         ------
         KeyError
-            If the received dict doesn't have all the parameters defined in
+            If there is no such entry, or it lacks a parameter defined in
             self.dbParameters
         """
-        dbdict = self.db.fromdb(name)
+        library = self._readLibrary()
+        if name not in library:
+            raise KeyError("No entry %r in %s; available: %s" %
+                           (name, self._libraryFile(), sorted(library)))
         for key in self.dbParameters:
-            self.__dict__[key] = dbdict[key]
+            value = library[name][key]
+            if isinstance(self.__dict__.get(key), np.ndarray):
+                value = np.array(value)
+            self.__dict__[key] = value
         self.name = name
-        
+
     def listDB(self):
         """
-        Returns a list listing the current database entries in the category of 
-        the object. E.g.: using this method in a Glass material will list only
+        Returns the names of the library entries in the category of the
+        object. E.g.: using this method in a Glass material will list only
         the available glasses, etc.
-        
+
         Returns
         -------
         dblist : list
-            List of strings containing all entries in a database category
+            Sorted list of entry names
         """
-        return self.db.listdb()
-    
+        return sorted(self._readLibrary())
+
     def contributeToDB(self, overwrite = False):
         """
-        Contributes to the database with the current object parameters. By 
-        default no overwriting is allowed. Each entry is defined by the 
-        "name" field.
-        
+        Stores the current object parameters in the library file, under the
+        object name. Commit the changed file to share the entry.
+
         Parameters
         ----------
         overwrite : boolean
-            If False, will not allow an entry in the database to be modified.
-            
+            If False, will not allow an existing entry to be modified.
+
         Raises
         ------
         ValueError
-            When an entry with the same name already exists in the database
+            When an entry with the same name already exists in the library
         """
-        dbdict = self._dbdict()
-        self.db.todb(self.name, dbdict, overwrite)
-       
-                
+        library = self._readLibrary()
+        if self.name in library and not overwrite:
+            raise ValueError("Entry %r already exists in %s" %
+                             (self.name, self._libraryFile()))
+        library[self.name] = self._dbdict()
+        with open(self._libraryFile(), "w") as f:
+            json.dump(library, f, indent = 2, sort_keys = True)
+            f.write("\n")
+
     def _dbdict(self):
         """
-        Created a dict only with the object entries that should be stored in 
-        the database. These entries are defined in self.dbParameters.
-        
+        Creates a dict only with the object entries that should be stored in
+        the library. These entries are defined in self.dbParameters.
+
         Returns
         -------
         dbdict : dict
-            A JSON serializable dict created with System.pyvsimJSONEncoder with
-            entries defined in self.dbParameters
+            A JSON serializable dict with entries defined in self.dbParameters
         """
         dbdict = {}
         for key in self.dbParameters:
-            dbdict[key] = self.__dict__[key]
+            value = self.__dict__[key]
+            dbdict[key] = value.tolist() if isinstance(value, np.ndarray) else value
         return dbdict

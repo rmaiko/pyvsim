@@ -617,10 +617,10 @@ class Lens(Primitives.Part, Core.PyvsimDatabasable):
         Primitives.Part.__init__(self)
         Core.PyvsimDatabasable.__init__(self)
         self.name            = 'Lens '+ str(self.id)
-        self.dbName          = "Lenses"
+        self.dbName          = "lenses"
         self.dbParameters    = ["color", "opacity", "diameter", "length",
-                                "flangeFocalDistance", "F", "H_fore_scalar",
-                                "H_aft_scalar", "E_scalar", "X_scalar",
+                                "flangeFocalDistance", "F", "_H_fore_scalar",
+                                "_H_aft_scalar", "_E_scalar", "_X_scalar",
                                 "_Edim", "_Xdim", "distortionParameters"]
         # Plotting parameters
         #: Lens body color (for display only)
@@ -668,6 +668,11 @@ class Lens(Primitives.Part, Core.PyvsimDatabasable):
         self.PinholeFore                  = None
         #: "Virtual pinhole" position (to meet the center of projection)
         self.PinholeAft                   = None
+        self._calculatePositions()
+
+    def fetchFromDB(self, name):
+        Core.PyvsimDatabasable.fetchFromDB(self, name)
+        self._createPoints()
         self._calculatePositions()
         
     @property

@@ -27,19 +27,6 @@ python demo_airplane.py   # needs halfmodel.stl, which is not in the repo
 The examples run from `examples/` and add `../` to `sys.path`; there is no
 install step.
 
-## Tests
-
-The physics checks live in each module's `__main__` block. Run them from the
-repository root:
-
-```bash
-python -m pyvsim.Utils                 # doctests
-python -m pyvsim.Primitives            # geometry, refraction, ray tracing
-python -m pyvsim.MieUtils
-python -m pyvsim.mie_phase_functions
-python -m pyvsim.Toolbox               # full PIV pipeline, writes test01.tif
-```
-
 Minimal script:
 
 ```python
@@ -74,8 +61,7 @@ pyvsim.System.plot(scene, mode="mpl")   # or mode="vtk"
 | `pyvsim.System` | `plot`, `save`, `load` (pickle or JSON) and the visitors behind them |
 | `pyvsim.Utils` | Math helpers: vectors, rotations, interpolation, `Tictoc` timer |
 | `pyvsim.MieUtils`, `pyvsim.mie_phase_functions` | Mie scattering for seeding particles |
-| `pyvsim.DBFacade` | Stores and fetches materials and lenses in CouchDB (configured in `config.dat`) |
-| `couchdb/` | Vendored copy of the `couchdb-python` client |
+| `pyvsim/library/` | Named materials and lenses, one JSON file per category |
 
 Scenes are trees: an `Assembly` holds parts and sub-assemblies, and
 `System` walks the tree with visitors (`acceptVisitor`) to plot, save, or run
@@ -83,6 +69,23 @@ commands.
 
 For a full laser + camera + particles walkthrough that renders a synthetic
 PIV image, see [Building a PIV setup](doc/piv_setup.md).
+
+## Materials and lens library
+
+Named parameter sets live in `pyvsim/library/` (`glass.json`, `plastic.json`,
+`lenses.json`), keyed by entry name:
+
+```python
+glass = pyvsim.Library.Glass()
+glass.listDB()                       # ['Schott N-BK7 Borosilicate Crown Glass']
+glass.fetchFromDB("Schott N-BK7 Borosilicate Crown Glass")
+
+lens = pyvsim.Toolbox.Lens()
+lens.fetchFromDB("Generic 100mm")
+
+glass.name = "My glass"
+glass.contributeToDB()               # adds it to glass.json; commit to share
+```
 
 ## Saving and loading
 
@@ -103,6 +106,20 @@ python pyvrun.py --simulation --filename instructions.json --plot 1
 
 An instructions file names a saved `scenario` and a list of
 `[object_name, commands]` pairs to apply to named objects.
+
+## Tests
+
+The physics checks live in each module's `__main__` block. Run them from the
+repository root:
+
+```bash
+python -m pyvsim.Utils                 # doctests
+python -m pyvsim.Library               # materials and lens library
+python -m pyvsim.Primitives            # geometry, refraction, ray tracing
+python -m pyvsim.MieUtils
+python -m pyvsim.mie_phase_functions
+python -m pyvsim.Toolbox               # full PIV pipeline, writes test01.tif
+```
 
 ## API documentation
 

@@ -106,4 +106,55 @@ class Plastic(Material):
                        self.refractiveIndexConstants[5]*(wavelength**-8))
 
 
-    
+if __name__ == "__main__":
+    # Library round-trip checks. Run with: python -m pyvsim.Library
+    import tempfile
+    from . import Core, Toolbox
+
+    bk7  = "Schott N-BK7 Borosilicate Crown Glass"
+    pmma = "PMMA a.k.a. acrylic"
+    wl   = np.array([400e-9, 532e-9, 700e-9])
+    assert bk7 in Glass().listDB()
+    assert Plastic().listDB() == [pmma]
+
+    for cls, name in [(Glass, bk7), (Plastic, pmma)]:
+        m = cls()
+        m.refractiveIndexConstants = m.refractiveIndexConstants * 0
+        m.fetchFromDB(name)
+        assert isinstance(m.refractiveIndexConstants, np.ndarray)
+        assert np.allclose(m.refractiveIndex(wl), cls().refractiveIndex(wl))
+
+    # Loading a lens restores its pupils and recomputes the pinhole positions
+    ref  = Toolbox.Lens()
+    lens = Toolbox.Lens()
+    lens._E_scalar = 0
+    lens._calculatePositions()
+    lens.fetchFromDB("Generic 100mm")
+    assert np.isclose(lens.E_scalar, ref.E_scalar)
+    assert np.allclose(lens.PinholeFore, ref.PinholeFore)
+
+    try:
+        Glass().fetchFromDB("no such glass")
+        raise AssertionError("missing entry must raise KeyError")
+    except KeyError:
+        pass
+
+    # Contributing writes the file and refuses silent overwrites
+    with tempfile.TemporaryDirectory() as tmp:
+        Core.LIBRARY_DIR = tmp
+        g = Glass(np.array([[1.0, 0.01]]))
+        g.name = "Test glass"
+        g.contributeToDB()
+        try:
+            g.contributeToDB()
+            raise AssertionError("duplicate entry must raise ValueError")
+        except ValueError:
+            pass
+        g.refractiveIndexConstants = np.array([[1.5, 0.01]])
+        g.contributeToDB(overwrite = True)
+        h = Glass()
+        h.fetchFromDB("Test glass")
+        assert np.allclose(h.refractiveIndexConstants, [[1.5, 0.01]])
+        assert h.listDB() == ["Test glass"]
+
+    print("Library module is running ok")

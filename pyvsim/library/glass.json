@@ -1,0 +1,20 @@
+{
+  "Schott N-BK7 Borosilicate Crown Glass": {
+    "name": "Schott N-BK7 Borosilicate Crown Glass",
+    "refractiveIndexConstants": [
+      [
+        1.03961212,
+        0.00600069867
+      ],
+      [
+        0.23179234,
+        0.0200179144
+      ],
+      [
+        1.01046945,
+        103.560653
+      ]
+    ],
+    "source": "http://www.us.schott.com/advanced_optics/english/download/index.html"
+  }
+}

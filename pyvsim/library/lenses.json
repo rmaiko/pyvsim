@@ -1,0 +1,34 @@
+{
+  "Generic 100mm": {
+    "F": 0.1,
+    "_E_scalar": 0.0214,
+    "_Edim": 0.1,
+    "_H_aft_scalar": 0.056,
+    "_H_fore_scalar": 0.046,
+    "_X_scalar": 0.0362568218298555,
+    "_Xdim": 0.0802568218,
+    "color": [
+      0.2,
+      0.2,
+      0.2
+    ],
+    "diameter": 0.076,
+    "distortionParameters": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "flangeFocalDistance": 0.044,
+    "length": 0.091,
+    "opacity": 0.8
+  }
+}

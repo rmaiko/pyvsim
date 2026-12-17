@@ -1,0 +1,14 @@
+{
+  "PMMA a.k.a. acrylic": {
+    "name": "PMMA a.k.a. acrylic",
+    "refractiveIndexConstants": [
+      2.3999964,
+      -0.08308636,
+      -0.1919562,
+      0.08720608,
+      -0.01666411,
+      0.001169519
+    ],
+    "source": "Sultanova, N.; Kasarova, S. & Nikolov, I. Dispersion properties of optical polymers Acta Physica Polonica, A, 2009, 116, 585-587"
+  }
+}
