@@ -7,7 +7,7 @@ the lab.
 
 ## Requirements
 
-- Python 3 (tested on 3.15)
+- Python 3 (tested on 3.14 and 3.15)
 - numpy 2, scipy, matplotlib, Pillow (to save sensor images as TIFF)
 - VTK 9, optional: used for 3D plotting; use `mode="mpl"` without it
 
@@ -69,6 +69,24 @@ commands.
 
 For a full laser + camera + particles walkthrough that renders a synthetic
 PIV image, see [Building a PIV setup](doc/piv_setup.md).
+
+## Scene editor (prototype)
+
+```bash
+pip install trame trame-vtk trame-vuetify
+python -m pyvsim.gui            # opens in your web browser
+python -m pyvsim.gui --server   # serve only, open the printed URL
+```
+
+It needs only pip packages and a browser: no admin rights, no GPU (images are
+rendered by Python and streamed to the page), and it listens on localhost
+only. For a native window instead, `pip install "pywebview[qt]"` and add
+`--app`.
+
+Select a component on the left, edit its position and parameters (or rotate
+it), and the laser sheet and camera field of view are re-traced as you type.
+"Laser safety" adds the reflection trace; "Render camera image" records what
+the camera sees. It currently opens the scene from the `Toolbox` self-test.
 
 ## Materials and lens library
 
