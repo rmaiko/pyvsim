@@ -70,6 +70,19 @@ commands.
 For a full laser + camera + particles walkthrough that renders a synthetic
 PIV image, see [Building a PIV setup](doc/piv_setup.md).
 
+## Showcase
+
+The showcase is a tomographic PIV experiment: a glass water tank, a folded
+laser sheet, seeded water and four Scheimpflug cameras on a table-mounted rig.
+The editor opens it by default:
+
+![Four showcase camera images](doc/showcase_cameras.png)
+
+Run `python examples/showcase.py` from the repository root to rebuild
+`examples/showcase.json` and the camera and 3D images in `doc/`. This example
+requires VTK and the scene editor dependencies listed below. Open the saved
+scene with `python -m pyvsim.gui examples/showcase.json`.
+
 ## Scene editor (prototype)
 
 ```bash
@@ -103,8 +116,8 @@ Edits re-trace the whole scene after a short typing pause. Add equipment,
 volumes, groups or uploaded STL models, and delete selected components.
 New starts an empty scene; Open and Save exchange JSON scene files.
 "Laser safety" adds reflection traces; "Render camera image" previews the
-camera's sensor image. Without a file, the editor starts with the `Toolbox`
-self-test scene.
+selected camera's sensor image (also when its lens is selected), or the first
+camera otherwise. Without a file, the editor starts with the showcase.
 
 ## Materials and lens library
 

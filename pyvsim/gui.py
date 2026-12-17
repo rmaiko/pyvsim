@@ -47,7 +47,7 @@ from trame.ui.vuetify3 import SinglePageWithDrawerLayout
 from trame.widgets import vtk as vtk_widgets
 from trame.widgets import vuetify3 as v3
 
-from . import Library, Primitives, Scene, System, Toolbox, Utils
+from . import Library, Primitives, Scene, Showcase, System, Toolbox, Utils
 
 #: Seconds without further typing before an edit is applied
 EDIT_DELAY = 0.4
@@ -130,10 +130,10 @@ def retrace(scene, safety=False):
             item.initialize()
 
 
-def renderImage(scene):
+def renderImage(scene, camera=None):
     """
-    Records the image of the first camera, lit by the first laser, of the
-    first seeding (or calibration plate) of the scene.
+    Records the given camera (or the first camera), lit by the first laser,
+    of the first seeding (or calibration plate) of the scene.
 
     Returns
     -------
@@ -148,7 +148,8 @@ def renderImage(scene):
             raise ValueError("The scene needs a %s" % cls.__name__)
         return found[0]
 
-    camera = first(Toolbox.Camera)
+    if camera is None:
+        camera = first(Toolbox.Camera)
     laser = first(Toolbox.Laser)
     seeding = first(Toolbox.Seeding)
     camera.sensor.clear()
@@ -175,7 +176,7 @@ def imageDataUrl(image, fullScale):
 class SceneEditor(TrameApp):
     def __init__(self, scene=None, server=None):
         super().__init__(server)
-        self.scene = scene if scene is not None else defaultScene()
+        self.scene = scene if scene is not None else Showcase.showcaseScene()
         self._pending = {}
         self._applyTask = None
         self._lock = asyncio.Lock()
@@ -491,7 +492,15 @@ class SceneEditor(TrameApp):
                 self._box.Off()
                 self.state.flush()
                 try:
-                    image, fullScale = await asyncio.to_thread(renderImage, self.scene)
+                    selected = self.state.selected or []
+                    entry = self._nodes.get(selected[0]) if selected else None
+                    camera = entry[0] if entry else None
+                    if isinstance(camera, Toolbox.Lens):
+                        camera = entry[1]
+                    if not isinstance(camera, Toolbox.Camera):
+                        camera = None
+                    image, fullScale = await asyncio.to_thread(
+                        renderImage, self.scene, camera)
                     self.state.image = imageDataUrl(image, fullScale)
                     self.state.showImage = True
                 except Exception as e:
