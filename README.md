@@ -87,8 +87,13 @@ only. For a native window instead, `pip install "pywebview[qt]"` and add
 Browse groups and camera lenses in the scene tree; rename components, edit
 parameters in display units (including positions in mm), or rotate them.
 Click an object in the 3D view to select its nearest scene-tree component
-(including camera lenses); dragging still orbits, and empty space keeps the
-selection. Movable components expose yaw, pitch and roll in degrees using
+(including camera lenses); empty space keeps the selection. A yellow outline
+highlights the selection. With "Handles" on (the default), movable components
+also show a box widget: drag its centre handle to move, or a box face to turn.
+Scaling is disabled. Only the widget moves during dragging; release applies
+the pose and re-traces once. Drag outside the widget to orbit the view.
+Lenses are highlighted but have no handles. Movable components expose yaw,
+pitch and roll in degrees using
 `R = Rz(yaw) Ry(pitch) Rx(roll)`; at pitch ±90°, roll is displayed as zero.
 The separate rotate-by-degrees control remains available. Cameras and lasers
 can "Aim at" another component's centre or a "Point..." entered in mm:

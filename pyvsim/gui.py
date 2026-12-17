@@ -57,8 +57,9 @@ NO_SELECTION = object()
 
 
 def _shown(value):
-    """A value for display: 6 significant digits (edits use exact values)"""
-    return float("%.6g" % value)
+    """A value for display: 6 significant digits, at most 4 decimals
+    (edits use exact values)"""
+    return round(float("%.6g" % value), 4)
 
 
 def _finite(value):
@@ -181,7 +182,10 @@ class SceneEditor(TrameApp):
         self._nodes = {}
         self._pickStart = None
         self._pickDragged = False
+        self._handleObject = None
+        self._handleUsed = False
         self.state.busy = False
+        self.state.handles = True
         self.state.selected = []
         self.state.safety = False
         self.state.rotationAxis = "z"
@@ -201,18 +205,39 @@ class SceneEditor(TrameApp):
         interactor = vtk.vtkRenderWindowInteractor()
         interactor.SetRenderWindow(self.window)
         interactor.GetInteractorStyle().SetCurrentStyleToTrackballCamera()
+        interactor.Enable()
+        self._box = vtk.vtkBoxWidget2()
+        self._box.SetInteractor(interactor)
+        self._box.SetDefaultRenderer(self.renderer)
+        self._box.ScalingEnabledOff()
+        self._box.MoveFacesEnabledOff()
+        self._box.GetRepresentation().SetPlaceFactor(1)
+        self._box.AddObserver("StartInteractionEvent", self._handleStart)
+        self._box.AddObserver("InteractionEvent", lambda *_: self.ctrl.view_update())
+        self._box.AddObserver("EndInteractionEvent", self._handleEnd)
+        outline = vtk.vtkOutlineSource()
+        mapper = vtk.vtkPolyDataMapper()
+        mapper.SetInputConnection(outline.GetOutputPort())
+        self._highlight = vtk.vtkActor()
+        self._highlight.SetMapper(mapper)
+        self._highlight.GetProperty().SetColor(1, 1, 0)
+        self._highlight.GetProperty().SetLineWidth(3)
+        self._highlight.PickableOff()
+        self._outline = outline
 
         retrace(self.scene)
         self._redraw()
         self.renderer.ResetCamera()
-        self._refreshPanel()
         self._buildUi()
+        self._refreshPanel()
         self.state.change("selected")(lambda **_: self._refreshPanel())
         self.state.change("safety")(lambda **_: self._run(self._noEdit))
+        self.state.change("handles")(lambda **_: self._updateSelection())
 
     # Scene -> UI
 
     def _redraw(self):
+        self._box.Off()
         self.renderer.RemoveAllViewProps()
         self._actorObjects = {}
         plotter = System.VTKPlotter()
@@ -231,7 +256,69 @@ class SceneEditor(TrameApp):
             if actor is not None:
                 self.renderer.AddActor(actor)
 
+    def _updateSelection(self):
+        """Highlight selected geometry; keep the widget separate from scene actors."""
+        self._box.Off()
+        self.renderer.RemoveActor(self._highlight)
+        self._handleObject = None
+        selected = self.state.selected or []
+        entry = self._nodes.get(selected[0]) if selected else None
+        if entry:
+            obj = entry[0]
+            bounds = vtk.vtkBoundingBox()
+            for actor, owner in self._actorObjects.items():
+                while owner is not None and owner is not obj:
+                    owner = owner.parent
+                if owner is obj and actor.GetVisibility():
+                    bounds.AddBounds(actor.GetBounds())
+            if bounds.IsValid():
+                limits = [0.0] * 6
+                bounds.GetBounds(limits)
+                self._outline.SetBounds(limits)
+                self.renderer.AddActor(self._highlight)
+                if not entry[2] and self.state.handles and not self.state.busy:
+                    # Give planar and point-like geometry a grabbable box.
+                    limits = np.array(limits).reshape(3, 2)
+                    span = max(float(np.max(limits[:, 1] - limits[:, 0])), 0.01)
+                    centre = limits.mean(axis=1)
+                    half = np.maximum((limits[:, 1] - limits[:, 0]) / 2,
+                                      span * 0.1)
+                    self._box.GetRepresentation().PlaceWidget(
+                        np.column_stack((centre - half, centre + half)).ravel())
+                    self._handleObject = obj
+                    self._box.On()
+        self.ctrl.view_update()
+
+    def _handleStart(self, *_):
+        self._handleUsed = True
+
+    def _handleEnd(self, *_):
+        obj = self._handleObject
+        if obj is None or self.state.busy:
+            return
+        transform = vtk.vtkTransform()
+        self._box.GetRepresentation().GetTransform(transform)
+        matrix = transform.GetMatrix()
+        rotation = np.array([[matrix.GetElement(i, j) for j in range(3)]
+                             for i in range(3)])
+        offset = np.array([matrix.GetElement(i, 3) for i in range(3)])
+        if np.allclose(rotation, np.eye(3)) and np.allclose(offset, 0):
+            return
+
+        def edit():
+            if not any(entry[0] is obj for entry in self._nodes.values()):
+                return
+            origin = obj.origin.copy()
+            obj.alignTo(rotation @ obj.x, rotation @ obj.y)
+            obj.translate(rotation @ origin + offset - origin)
+
+        async def job():
+            await self._waitForEdits()
+            await self._job(edit)
+        asynchronous.create_task(job())
+
     def _pickPress(self, position):
+        self._handleUsed = False
         self._pickStart = np.array([position["x"], position["y"]])
         self._pickDragged = False
 
@@ -243,7 +330,7 @@ class SceneEditor(TrameApp):
 
     def pick(self, event):
         start, self._pickStart = self._pickStart, None
-        if start is None or self._pickDragged or self.state.busy:
+        if start is None or self._pickDragged or self._handleUsed or self.state.busy:
             return
         position, size = event["position"], event["size"]
         width, height = self.window.GetSize()
@@ -317,6 +404,7 @@ class SceneEditor(TrameApp):
         self.state.aimTargets = targets + [{"title": "Point...", "value": "_point"}]
         if self.state.aimTarget not in {item["value"] for item in self.state.aimTargets}:
             self.state.aimTarget = "_point"
+        self._updateSelection()
 
     # UI -> scene
 
@@ -400,6 +488,7 @@ class SceneEditor(TrameApp):
             await self._waitForEdits()
             async with self._lock:
                 self.state.busy = True
+                self._box.Off()
                 self.state.flush()
                 try:
                     image, fullScale = await asyncio.to_thread(renderImage, self.scene)
@@ -409,6 +498,7 @@ class SceneEditor(TrameApp):
                     self.state.error = "Could not render: %s" % e
                 finally:
                     self.state.busy = False
+                    self._updateSelection()
                     self.state.flush()
         asynchronous.create_task(job())
 
@@ -447,6 +537,7 @@ class SceneEditor(TrameApp):
         """
         async with self._lock:
             self.state.busy = True
+            self._box.Off()
             self.state.flush()
             safety = self.state.safety
             try:
@@ -475,9 +566,8 @@ class SceneEditor(TrameApp):
                 self.state.error = "Could not apply: %s" % e
             finally:
                 self._redraw()
-                self.ctrl.view_update()
-                self._refreshPanel()
                 self.state.busy = False
+                self._refreshPanel()
                 self.state.flush()
 
     def _destination(self):
@@ -615,6 +705,9 @@ class SceneEditor(TrameApp):
                 v3.VBtn("Delete", click=self.deleteSelected,
                         disabled=("busy || !movable",))
                 v3.VSpacer()
+                v3.VSwitch(v_model=("handles",), label="Handles",
+                           hide_details=True, density="compact",
+                           classes="mx-4", disabled=("busy",))
                 v3.VSwitch(v_model=("safety",), label="Laser safety",
                            hide_details=True, density="compact",
                            classes="mx-4", style="max-width: 180px;",
